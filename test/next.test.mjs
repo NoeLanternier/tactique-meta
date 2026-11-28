@@ -10,6 +10,7 @@ import {
   emptyNextBacktest,
   leadBucket,
   nextEstimate,
+  nextBacktestSummary,
   nextModel,
   pooledNext,
   publishLead,
@@ -171,7 +172,7 @@ test('pente de décision : gain observé ÷ écart prévu, préférée à la cal
   const c = contrastSlope(bt, 0)
   assert.equal(c.predicted, 0.06)
   assert.equal(c.slope, 0.5)
-  assert.ok(Math.abs(c.se - 0.241) < 0.002, JSON.stringify(c))
+  assert.ok(Math.abs(c.slopeSe - 0.241) < 0.002, JSON.stringify(c))
   const model = nextModel(bt)
   // Rapprochée de 1 selon son incertitude (a priori 1 ± 0,5) : entre 0,5 et 1.
   assert.ok(model.slope > 0.55 && model.slope < 0.65, `slope ${model.slope}`)
@@ -182,4 +183,10 @@ test('pente de décision : gain observé ÷ écart prévu, préférée à la cal
   // Écart prévu nul ou négatif : pas de pente de décision.
   bt.gx[0] = { f: [2000, 0], o: [3000, 0] }
   assert.equal(contrastSlope(bt, 0).slope, undefined)
+  // Résumé publié : l'erreur type du gain n'est pas écrasée par celle de la pente (bug du 24 au
+  // 28 novembre 2026 : « ± 25 points » affichés dans l'app au lieu de « ± 0,6 »).
+  bt.gx[0] = { f: [2000, 2000 * 0.06], o: [3000, 0] }
+  const g0 = nextBacktestSummary(bt).gammas[0]
+  assert.ok(Math.abs(g0.se - 0.0144) < 0.0002, JSON.stringify(g0))
+  assert.ok(Math.abs(g0.slopeSe - 0.241) < 0.002, JSON.stringify(g0))
 })

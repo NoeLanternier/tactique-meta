@@ -224,7 +224,31 @@ function loadState(slot, dd, seed) {
   return state
 }
 
+/**
+ * Mémoire utilisée par la collecte : notée toutes les 30 minutes et au plus fort. Si la machine de
+ * GitHub s'arrête (« The hosted runner lost communication », 25 novembre 2026), le journal dit si la
+ * mémoire montait (machines de 16 Go ; Node limité à 8 Go, voir le workflow).
+ */
+const memory = { peak: 0, heapPeak: 0 }
+const gb = (x) => (x / 1e9).toFixed(1)
+function watchMemory() {
+  const sample = () => {
+    const m = process.memoryUsage()
+    memory.peak = Math.max(memory.peak, m.rss)
+    memory.heapPeak = Math.max(memory.heapPeak, m.heapUsed)
+    return m
+  }
+  const tick = setInterval(sample, 15000)
+  const report = setInterval(() => {
+    const m = sample()
+    log(`[Mémoire] ${gb(m.rss)} Go (dont ${gb(m.heapUsed)} Go d'objets) ; au plus fort ${gb(memory.peak)} Go.`)
+  }, 30 * 60000)
+  tick.unref()
+  report.unref()
+}
+
 async function main() {
+  watchMemory()
   for (const r of new Set([...BRACKETS.flatMap((b) => b.regions), ...config.modeRegions])) {
     if (!PLATFORM_TO_REGION[r]) throw new FatalError(`Région inconnue : "${r}" (ex. euw1, kr, na1)`)
   }
@@ -625,6 +649,7 @@ async function main() {
   log(
     `Requêtes : ${riot.stats.requests} (classé ${riot.stats.lanes.main}, modes ${riot.stats.lanes.mode}), limites atteintes : ${riot.stats.rateLimited}.`
   )
+  log(`[Mémoire] au plus fort : ${gb(memory.peak)} Go (dont ${gb(memory.heapPeak)} Go d'objets).`)
 }
 
 main().catch((e) => {

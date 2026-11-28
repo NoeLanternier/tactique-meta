@@ -662,7 +662,8 @@ export function contrastSlope(bt, i) {
   return {
     predicted: r4(predicted),
     slope: r3(g.gain / predicted),
-    se: r3(g.se / predicted)
+    // (slopeSe et non se : publiée à côté du gain et de son erreur type, voir nextBacktestSummary.)
+    slopeSe: r3(g.se / predicted)
   }
 }
 
@@ -712,7 +713,10 @@ export function nextModel(bt) {
   // calibration de tous les achats. (Bot Master+, novembre 2026 : calibration 0,2 alors que le
   // conseil rapportait +2,9 points, ce qui réduisait son poids dans l'app à un tiers.)
   const contrast = best ? contrastSlope(bt, best.i) : null
-  const cal = contrast?.slope !== undefined ? contrast : slopeOf(bt.cal)
+  const cal =
+    contrast?.slope !== undefined
+      ? { slope: contrast.slope, se: contrast.slopeSe }
+      : slopeOf(bt.cal)
   let slope = 1
   if (cal) {
     const wp = 1 / SLOPE_PRIOR_SD ** 2

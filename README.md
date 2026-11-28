@@ -357,6 +357,10 @@ Options : `--minutes 90`, `--roles jungle,mid`, `--regions euw1,kr,na1`, `--gold
 
 ## Limites
 
+- Mémoire : les machines de GitHub ont 16 Go, Node est limité à 8 Go (workflow). Le journal note la
+  mémoire utilisée toutes les 30 minutes et au plus fort (« [Mémoire] ») : si une collecte s'arrête
+  net (« The hosted runner lost communication with the server », 25 novembre 2026), il dit si la
+  mémoire montait.
 - Les limites de requêtes sont lues dans les réponses de Riot et le journal indique le type de clé
   (« Limites de la clé … → clé production »). Clé personnelle : 100 requêtes / 2 minutes par région,
   soit environ 1 500 parties par heure et par région. Sur GitHub, 4 collectes de 5 heures par jour
