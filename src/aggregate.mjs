@@ -30,7 +30,7 @@ import {
   publishLead
 } from './nextItems.mjs'
 import { MODES } from './modes.mjs'
-import { choicesSummary } from './backtest.mjs'
+import { choicesSummary, draftProofSummary, emptyDraftProof } from './backtest.mjs'
 
 export const STATE_VERSION = 7
 /**
@@ -80,7 +80,9 @@ export function emptyBacktest() {
     swap: emptySwapBacktest(),
     // Runes, bottes, départ, compétences, familier, moment des bottes, sorts : choix conseillé
     // suivi ou non (voir backtest.mjs evaluateChoices).
-    choice: {}
+    choice: {},
+    // Draft et force du champion : parties favorables ou non (voir backtest.mjs addDraftProof).
+    draft: emptyDraftProof()
   }
 }
 
@@ -134,6 +136,7 @@ export function upgradeState(state) {
   state.backtest.next ??= emptyNextBacktest()
   state.backtest.swap ??= emptySwapBacktest()
   state.backtest.choice ??= {}
+  state.backtest.draft ??= emptyDraftProof()
   state.defense ??= {}
   state.lead ??= {}
   // Critères du réglage changés (voir TUNING_VERSION) : il repart de zéro.
@@ -1288,6 +1291,7 @@ export function backtestSummary(bt) {
   const next = nextBacktestSummary(bt.next)
   const swap = swapSummary(bt.swap)
   const choices = choicesSummary(bt.choice)
+  const draft = draftProofSummary(bt.draft)
   return {
     v: 2,
     games: bt.games,
@@ -1295,7 +1299,8 @@ export function backtestSummary(bt) {
     items: { high: cell(bt.items.high), low: cell(bt.items.low) },
     ...(next ? { next } : {}),
     ...(swap ? { swap } : {}),
-    ...(choices ? { choices } : {})
+    ...(choices ? { choices } : {}),
+    ...(draft ? { draft } : {})
   }
 }
 

@@ -19,6 +19,12 @@
 //   champion, conseil suivi moins autres ; et, quand l'app aurait changé d'option, si ce changement
 //   a payé (evaluateChoices).
 //
+// - Draft : parties où le choix du champion était favorable selon la draft (affrontement, alliés et
+//   adversaires, composition adverse, équilibre de l'équipe, avec les poids du réglage de la veille)
+//   comparées à celles où il était défavorable, en victoires en plus de ce que prévoit la force du
+//   champion ; et de même pour la force du champion (méta), à draft égale. L'écart observé se
+//   compare à l'écart prévu : proches, le moteur donne à chaque partie le bon poids.
+//
 // C'est une mesure indirecte (les joueurs qui suivent la méta ne sont pas forcément les mêmes que
 // les autres), mais elle permet de vérifier collecte après collecte que les changements vont dans
 // le bon sens : l'écart entre « suivi » et « autre » doit rester positif.
@@ -215,6 +221,55 @@ export function choicesSummary(bt) {
     if (!g) continue
     const sw = gainOf({ f: cell.s.f, o: cell.s.o })
     out[kind] = { ...g, ...(sw ? { switched: sw } : {}) }
+  }
+  return Object.keys(out).length ? out : null
+}
+
+/** Écarts à partir desquels une partie compte comme favorable ou défavorable (points de taux). */
+export const DRAFT_EDGE = 0.005
+export const META_EDGE = 0.01
+
+/** Compteurs de la preuve de la draft : [parties, victoires en plus, écart prévu] de chaque côté. */
+export const emptyDraftProof = () => ({
+  draft: { f: [0, 0, 0], o: [0, 0, 0] },
+  meta: { f: [0, 0, 0], o: [0, 0, 0] }
+})
+
+const r4 = (x) => Math.round(x * 10000) / 10000
+
+function addSide(cell, predicted, excess, edge) {
+  const side = predicted >= edge ? cell.f : predicted <= -edge ? cell.o : null
+  if (!side) return
+  side[0] += 1
+  side[1] = r4(side[1] + excess)
+  side[2] = r4(side[2] + predicted)
+}
+
+/**
+ * Draft et force du champion d'une partie, avec les critères du réglage (`features`, voir
+ * tuning.mjs) et les poids que l'app appliquait (réglage de la veille). Chaque part est jugée à
+ * l'autre égale : victoires en plus de ce que prévoit l'autre part.
+ */
+export function addDraftProof(bt, meta, features, win) {
+  const w = (k) => meta?.tuning?.weights?.[k] ?? 1
+  const f = (k) => features?.[k] ?? 0
+  const draft = w('vs') * f('vs') + w('pairs') * f('pairs') + w('comp') * f('comp') + w('fit') * f('fit')
+  const strength = w('pick') * f('pick')
+  const y = win ? 1 : 0
+  const d = (bt.draft ??= emptyDraftProof())
+  addSide(d.draft, draft, y - strength, DRAFT_EDGE)
+  addSide(d.meta, strength, y - draft, META_EDGE)
+}
+
+/** Résumé publié (meta.backtest.draft) : gain observé et gain prévu de chaque part. */
+export function draftProofSummary(d) {
+  if (!d) return null
+  const out = {}
+  for (const part of ['draft', 'meta']) {
+    const { f, o } = d[part] ?? {}
+    const g = f && o ? gainOf({ f, o }) : null
+    if (!g) continue
+    out[part] = { ...g, predicted: r4(f[2] / f[0] - o[2] / o[0]) }
   }
   return Object.keys(out).length ? out : null
 }

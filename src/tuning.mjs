@@ -15,6 +15,11 @@
 //
 // Le moteur de l'app (TypeScript) est reproduit ici au plus près. Seule différence : les contextes
 // adverses viennent de ce qui a été observé dans la partie (l'app les estime pendant la draft).
+//
+// Critères ajoutés le 1er décembre 2026 (composition adverse, équilibre de l'équipe) : ajoutés à la
+// fin, sans changer les autres. Les parties déjà comptées n'ont pas ces critères (écart 0) : les
+// nouveaux coefficients se mesurent sur les parties suivantes, sans perdre les anciennes (voir
+// padTuning).
 
 import { runesFromSig } from './aggregate.mjs'
 import { DEFAULT_PRIORS } from './priors.mjs'
@@ -27,7 +32,9 @@ export const TUNING_KEYS = [
   'famCtx', // famille de build : selon les contextes adverses
   'choiceBase', // runes, bottes, familier, compétences : taux propre
   'choiceCtx', // … selon les contextes adverses (et le jungler adverse pour le familier)
-  'counter' // objets face aux adversaires et à leurs objets
+  'counter', // objets face aux adversaires et à leurs objets
+  'comp', // composition adverse (équipe très AP, très AD, soins, résistante, contrôles)
+  'fit' // équilibre de l'équipe : dégâts magiques / physiques et ligne de front avec les alliés
 ]
 const P = TUNING_KEYS.length + 1 // + constante
 
@@ -44,8 +51,13 @@ const CONTEXT_KEYS = [
   'vsAp',
   'vsAd'
 ]
+/** Contextes de composition adverse utilisés par l'app pendant la draft (draftAdvice.ts compShift). */
+const COMP_KEYS = ['ap', 'ad', 'heal', 'tank', 'cc']
 /** Effet cumulé maximal des alliés et adversaires, en points de taux de victoire. */
 const PAIR_CAP = 0.06
+/** Effet maximal de la composition adverse et de l'équilibre de l'équipe (comme l'app). */
+const COMP_CAP = 0.025
+const FIT_CAP = 0.02
 /**
  * Version des critères : 2 = écarts lissés avec les forces mesurées (meta.priors) ; 3 = affrontement
  * et paires réduits à l'écart propre au champion (effet général du partenaire retiré).
@@ -61,6 +73,24 @@ const smooth = (games, wr, prior, k) => (wr * games + prior * k) / (games + k)
 const logit = (p) => Math.log(p / (1 - p))
 const sigmoid = (z) => 1 / (1 + Math.exp(-z))
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
+
+/**
+ * Réglage compté avant l'ajout de critères (matrices plus petites) : complété par des zéros. Les
+ * parties déjà comptées valent 0 sur les nouveaux critères ; les autres coefficients sont inchangés.
+ */
+export function padTuning(t) {
+  if (!t?.A || t.A.length >= P) return t
+  const old = t.A.length
+  // Parties comptées avant chaque nouveau critère (réduites avec les autres compteurs au
+  // changement de patch) : sa variation se mesure sur les parties suivantes seulement.
+  t.from ??= {}
+  for (const key of TUNING_KEYS.slice(old - 1)) t.from[key] = t.n
+  t.A = Array.from({ length: P }, (_, i) =>
+    Array.from({ length: P }, (_, j) => (i < old && j < old ? t.A[i][j] : 0))
+  )
+  t.b = Array.from({ length: P }, (_, i) => (i < old ? t.b[i] : 0))
+  return t
+}
 
 export function emptyTuning() {
   return {
@@ -129,6 +159,32 @@ export function shrinkPrior(junglers) {
   return { mean, k: clamp((mean * (1 - mean)) / between, 200, 2500) }
 }
 
+/**
+ * Écart moyen de tous les champions du poste dans chaque contexte de composition (comme l'app) :
+ * certains contextes sont liés à l'issue de la partie, seul l'écart propre au champion compte.
+ */
+function contextMeans(meta, prior) {
+  const out = {}
+  for (const ctx of COMP_KEYS) {
+    let w = 0
+    let sum = 0
+    for (const j of Object.values(meta.junglers ?? {})) {
+      const cell = j.contexts?.[ctx]
+      if (!cell) continue
+      w += cell[0]
+      sum += cell[0] * (cell[1] - smooth(j.games, j.winRate, prior.mean, prior.k))
+    }
+    out[ctx] = w > 0 ? sum / w : 0
+  }
+  return out
+}
+
+/** Profil mesuré d'un champion (part de dégâts magiques, résistance), s'il est assez joué. */
+const measuredOf = (meta, id) => {
+  const m = meta.profiles?.[id]
+  return m && (m.games ?? 0) >= 30 ? m : null
+}
+
 const cache = new WeakMap()
 function prepared(meta) {
   let p = cache.get(meta)
@@ -139,7 +195,8 @@ function prepared(meta) {
       builds: new Map((meta.builds ?? []).map((b) => [b.id, b])),
       prior,
       priors,
-      general: generalEffects(meta, prior)
+      general: generalEffects(meta, prior),
+      ctxMean: contextMeans(meta, prior)
     }
     cache.set(meta, p)
   }
@@ -151,7 +208,7 @@ function prepared(meta) {
  * `meta` (méta de la veille). `contexts` : contextes adverses de la partie ('all', 'ap'…).
  */
 export function tuningFeatures(meta, rec, contexts, dd) {
-  const { builds, general, prior: shrink, priors: P } = prepared(meta)
+  const { builds, general, ctxMean, prior: shrink, priors: P } = prepared(meta)
   const f = Object.fromEntries(TUNING_KEYS.map((k) => [k, 0]))
   const itemName = (id) => (id === null || id === undefined ? null : dd.items.get(Number(id))?.name)
 
@@ -174,6 +231,32 @@ export function tuningFeatures(meta, rec, contexts, dd) {
     for (const e of rec.enemies ?? [])
       sum += interaction(s.against?.[e], base, general.against.get(e) ?? 0, P.against ?? P.pair)
     f.pairs = clamp(sum, -PAIR_CAP, PAIR_CAP)
+    // Composition adverse : écart propre du champion dans chaque contexte de la partie (moyenne).
+    let comp = 0
+    let n = 0
+    for (const ctx of contexts) {
+      if (!COMP_KEYS.includes(ctx)) continue
+      const cell = s.contexts?.[ctx]
+      if (!cell) continue
+      comp += interaction(cell, base, ctxMean[ctx] ?? 0, P.comp ?? DEFAULT_PRIORS.comp)
+      n++
+    }
+    f.comp = clamp(comp / Math.max(1, n), -COMP_CAP, COMP_CAP)
+  }
+
+  // Équilibre de l'équipe (meta.fit, mesuré sur les paires d'alliés) : ressembler à ses alliés
+  // coûte, les compléter rapporte.
+  const F = meta.fit
+  const mine = measuredOf(meta, rec.champ)
+  if (F?.center && mine) {
+    let fit = 0
+    for (const a of rec.allies ?? []) {
+      const m = measuredOf(meta, a)
+      if (!m) continue
+      fit += (F.ap ?? 0) * (mine.ap - F.center.ap[0]) * (m.ap - F.center.ap[1])
+      fit += (F.tank ?? 0) * (mine.tank - F.center.tank[0]) * (m.tank - F.center.tank[1])
+    }
+    f.fit = clamp(fit, -FIT_CAP, FIT_CAP)
   }
 
   const build = builds.get(rec.champ)
@@ -262,6 +345,7 @@ export function tuningFeatures(meta, rec, contexts, dd) {
 
 /** Ajoute une partie aux statistiques de la régression. */
 export function addTuning(t, features, win) {
+  padTuning(t)
   const x = [1, ...TUNING_KEYS.map((k) => features[k] ?? 0)]
   const y = win ? 1 : 0
   t.n += 1
@@ -300,13 +384,17 @@ const round2 = (x) => Math.round(x * 100) / 100
  */
 export function solveTuning(t, { minGames = MIN_TUNING_GAMES } = {}) {
   if (!t || t.n < minGames) return null
+  padTuning(t)
   const n = t.n
   // Critères qui varient assez pour être mesurés (écart-type > 0,2 point).
+  // (un critère ajouté depuis peu : sur les parties comptées depuis son ajout.)
   const active = [0]
-  TUNING_KEYS.forEach((_, k) => {
+  TUNING_KEYS.forEach((key, k) => {
     const i = k + 1
-    const mean = t.A[0][i] / n
-    const variance = t.A[i][i] / n - mean * mean
+    const games = n - (t.from?.[key] ?? 0)
+    if (games < minGames) return
+    const mean = t.A[0][i] / games
+    const variance = t.A[i][i] / games - mean * mean
     if (variance > 4e-6) active.push(i)
   })
   const A = active.map((i) => active.map((j) => t.A[i][j]))

@@ -47,7 +47,7 @@ import {
   dropCrumbs,
   upgradeState
 } from './aggregate.mjs'
-import { evaluateRecord } from './backtest.mjs'
+import { addDraftProof, evaluateRecord } from './backtest.mjs'
 import { purchaseContexts, threatContexts } from './nextItems.mjs'
 import { poolEvidence } from './priors.mjs'
 import { addTuning, tuningFeatures } from './tuning.mjs'
@@ -429,8 +429,11 @@ async function main() {
         ) {
           const contexts = [...classifyContexts(run.state, rec.enemy, rec.ally), ...(rec.lane ?? [])]
           evaluateRecord(run.previous, contexts, rec, run.state.backtest, dd)
-          if (run.previous.priors.against)
-            addTuning(run.state.tuning, tuningFeatures(run.previous, rec, contexts, dd), rec.win)
+          if (run.previous.priors.against) {
+            const features = tuningFeatures(run.previous, rec, contexts, dd)
+            addTuning(run.state.tuning, features, rec.win)
+            addDraftProof(run.state.backtest, run.previous, features, rec.win)
+          }
         }
         addRecord(run.state, rec)
         run.records++
@@ -504,8 +507,11 @@ async function main() {
             evaluateRecord(slot.previous, contexts, rec, slot.state.backtest, dd)
             // (réglage : seulement avec une méta dont l'affrontement et les paires sont mesurés en
             // écart propre au champion, comme le calcule l'app.)
-            if (slot.previous.priors.against)
-              addTuning(slot.state.tuning, tuningFeatures(slot.previous, rec, contexts, dd), rec.win)
+            if (slot.previous.priors.against) {
+              const features = tuningFeatures(slot.previous, rec, contexts, dd)
+              addTuning(slot.state.tuning, features, rec.win)
+              addDraftProof(slot.state.backtest, slot.previous, features, rec.win)
+            }
           }
           addRecord(slot.state, rec)
           slot.records++

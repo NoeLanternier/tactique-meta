@@ -96,10 +96,15 @@ soigne et encaisse davantage : les valeurs observées liaient le contexte à l'i
    premiers objets, participation, vision) utilisés par le bilan d'après-partie de l'app.
 14. **Réglage automatique du moteur** : sur les mêmes nouvelles parties (évaluées avec la méta de
     la veille), mesure combien chaque critère du moteur de l'app prédit réellement la victoire
-    (force du champion, jungler adverse, alliés et adversaires, famille de build, runes / bottes /
-    familier / compétences, objets face aux adversaires). Chaque critère reçoit un coefficient
-    (1 = poids actuel, borné entre 0 et 3, rapproché de 1 s'il est mal mesuré), publié dans
-    `meta.json` (`tuning`) dès 2 000 parties : l'app multiplie chaque critère par son coefficient.
+    (force du champion, jungler adverse, alliés et adversaires, composition adverse, équilibre de
+    l'équipe, famille de build, runes / bottes / familier / compétences, objets face aux
+    adversaires). Chaque critère reçoit un coefficient (1 = poids actuel, borné entre 0 et 3,
+    rapproché de 1 s'il est mal mesuré), publié dans `meta.json` (`tuning`) dès 2 000 parties :
+    l'app multiplie chaque critère par son coefficient. Un critère ajouté (composition adverse et
+    équilibre de l'équipe, 1er décembre 2026) garde les parties déjà comptées et se mesure sur les
+    suivantes. Le backtest publie aussi la preuve du choix du champion (`backtest.draft`) :
+    parties où la draft le favorisait d'au moins 0,5 point contre celles où elle le défavorisait,
+    et champions forts contre faibles (1 point), victoires en plus observées et prévues.
 15. **Contrôle des données** : si les runes, les objets, les compétences ou les positions ne sont
     plus trouvés pour la plupart des junglers (format des réponses de Riot changé), la collecte
     échoue sans rien publier. GitHub envoie alors un e-mail d'échec du workflow.
