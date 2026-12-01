@@ -81,6 +81,16 @@ test('texte lisible et caractéristiques', () => {
   // Dégâts en % des PV de la cible : pas un augment de tank ; PV gagnés : si.
   assert.equal(augmentTags(EN.kiwi_augment_upgrade_stormsurge_description).tank, undefined)
   assert.equal(augmentTags(EN.cherry_tankengine_summary).tank, 0.7)
+  // Conversion : la vitesse d'attaque convertie ne compte plus, l'accélération oui ; une vitesse
+  // d'attaque gagnée (ou obtenue par conversion) compte toujours.
+  assert.deepEqual(
+    augmentTags(
+      'Gain <scaleAbilityHaste>@CDR@% cooldown reduction</scaleAbilityHaste> and convert all of your <attackSpeed>Attack Speed</attackSpeed> into <scaleAbilityHaste>Ability Haste</scaleAbilityHaste>.'
+    ),
+    { haste: 1 }
+  )
+  assert.equal(augmentTags('Convert your Ability Haste into <attackSpeed>Attack Speed</attackSpeed>.').as, 1)
+  assert.equal(augmentTags('Gain <attackSpeed>Attack Speed</attackSpeed> based on your missing Health.').as, 1)
   const hb = augmentTags(EN.kiwi_augment_hellbent_summary)
   assert.equal(hb.attack, 0.6)
   assert.equal(hb.ability, 0.6)

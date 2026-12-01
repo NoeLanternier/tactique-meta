@@ -407,7 +407,7 @@ export function addRecord(state, rec) {
   const expect = addNext(state, c, rec, contexts)
   // Défense face à une menace (adversaire très en avance, qui te tue, équipe en retard), à avance
   // égale : voir nextItems.mjs addDefense.
-  addDefense(state, rec, expect)
+  addDefense(state, rec, expect, contexts)
   // Objets face aux objets adverses présents au moment de l'achat, à avance égale : victoires en
   // plus de l'attente (écart d'or à cet achat), [achats, somme des victoires en plus].
   items.forEach((id, k) => {

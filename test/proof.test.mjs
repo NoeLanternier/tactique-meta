@@ -44,6 +44,7 @@ test('qui te tue : comme l’app (auteur 1, assistance 0,5, moitié moins toutes
   assert.equal(defenseOf({ stats: { FlatArmorMod: 40, FlatHPPoolMod: 300 } }), 'ah')
   assert.equal(defenseOf({ stats: { FlatSpellBlockMod: 40 } }), 'm')
   assert.equal(defenseOf({ stats: { FlatPhysicalDamageMod: 40 } }), '')
+  assert.equal(defenseOf({ stats: { FlatMagicDamageMod: 80 }, traits: ['antiheal'] }), 'g')
 })
 
 test('menace : même définition que l’app (objets 30 % au-dessus de la moyenne, 1 500 d’écart)', () => {
@@ -90,6 +91,20 @@ test('défense face à une menace : achats défensifs adaptés comparés aux aut
   assert.equal(sum.fedAd.gain, 0.25)
   // En retard (3e achat, rien de défensif) : tout est dans « autres », pas de mesure publiée.
   assert.equal(sum.behind, undefined)
+  // Anti-soins face à une équipe qui soigne : même mesure (contexte 'heal' de la partie).
+  const healState = emptyState('16.23', 0)
+  for (let i = 0; i < 200; i++) {
+    const anti = i % 2 === 0
+    addDefense(
+      healState,
+      { win: anti ? i % 4 === 0 : i % 8 === 1, items: [1, 2], itemDef: ['', anti ? 'g' : ''], itemState: ['e', 'e'], itemFedCtx: [[], []] },
+      [0.5, 0.5],
+      ['all', 'heal']
+    )
+  }
+  const heal = defenseSummary(healState).heal
+  assert.equal(heal.followed, 100)
+  assert.equal(heal.gain, 0.25)
   // Reprise au patch suivant à 25 %.
   const seeded = seedFromPrevious(emptyState('16.24', 0), state, 0.25)
   assert.equal(seeded.defense.fedAd.d[0], 50)
@@ -164,4 +179,31 @@ test('runes, bottes, départ… : option que l’app aurait conseillée, suivie 
   assert.equal(sum.start.followed, 200)
   assert.equal(sum.skills.followed, 200)
   assert.equal(sum.skills.switched, undefined)
+})
+
+test('objet suivant : le conseil jugé est celui de l’app (objets rares écartés, adversaires, défense)', async () => {
+  const { adviceExtra, NEXT_ITEM_MIN } = await import('../src/nextItems.mjs')
+  const dd = {
+    items: new Map([
+      [1, { id: 1, name: 'Maw of Malmortius', stats: { FlatSpellBlockMod: 40 } }],
+      [2, { id: 2, name: 'Profane Hydra', stats: { FlatPhysicalDamageMod: 60 } }],
+      [3, { id: 3, name: 'Morellonomicon', stats: { FlatMagicDamageMod: 80 }, traits: ['antiheal'] }]
+    ])
+  }
+  const meta = {
+    itemCounters: { 'Profane Hydra': { Darius: [500, 0.012], '#pctHp': [300, 0.004] } },
+    tuning: { weights: { counter: 0.5 } },
+    defense: {
+      fedAp: { followed: 500, other: 5000, gain: 0.02, se: 0.005 },
+      heal: { followed: 500, other: 5000, gain: 0.01, se: 0.008 }
+    }
+  }
+  const rec = { enemies: ['Darius'], enemyJungler: 'Viego', itemTags: [[], ['#pctHp']], itemFedCtx: [[], ['fedAp']], itemState: ['e', 'e'] }
+  const extra = adviceExtra(meta, rec, 1, ['all', 'heal'], dd)
+  // Hydre : (1,2 + 0,4) point × 0,5 ; Gueule : défense face au mage très en avance (+2 points).
+  assert.ok(Math.abs(extra('Profane Hydra') - 0.008) < 1e-9)
+  assert.equal(extra('Maw of Malmortius'), 0.02)
+  // Anti-soins face aux soins : mesure pas nettement positive (0,01 − 2 × 0,008 < 0) → rien.
+  assert.equal(extra('Morellonomicon'), 0)
+  assert.equal(NEXT_ITEM_MIN, 100)
 })

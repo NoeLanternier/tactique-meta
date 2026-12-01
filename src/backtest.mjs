@@ -36,9 +36,17 @@ import { runesFromSig } from './aggregate.mjs'
 
 /**
  * Famille recommandée pour une partie : meilleur taux estimé dans les contextes de la partie, et
- * face à l'adversaire direct (écart propre publié déjà lissé, `opp`).
+ * face à l'adversaire direct (écart propre publié déjà lissé, `opp`). `counters` (comme l'app depuis
+ * le 1er décembre 2026) : objets du cœur face aux adversaires de la partie, somme des écarts publiés
+ * (meta.itemCounters) × coefficient du réglage, bornée à ±3 points.
  */
-export function recommendedVariant(build, contexts, priors = DEFAULT_PRIORS, opponent = null) {
+export function recommendedVariant(
+  build,
+  contexts,
+  priors = DEFAULT_PRIORS,
+  opponent = null,
+  counters = null
+) {
   const variants = build?.variants ?? []
   if (variants.length < 2) return null
   const prior = build.winRate ?? 0.5
@@ -50,8 +58,16 @@ export function recommendedVariant(build, contexts, priors = DEFAULT_PRIORS, opp
     const specific = contexts.filter((c) => c !== 'all' && v.contexts?.[c])
     const shifts = specific.map((c) => posterior(v.contexts[c][0], v.contexts[c][1] - base, kCtx))
     const vs = opponent ? (v.opp?.[opponent]?.[1] ?? 0) : 0
+    let counter = 0
+    if (counters?.table)
+      for (const item of v.core ?? [])
+        for (const foe of counters.foes ?? []) counter += counters.table[item]?.[foe]?.[1] ?? 0
+    const counterPart = Math.max(-0.03, Math.min(0.03, (counters?.weight ?? 1) * counter))
     const score =
-      base + (shifts.length ? shifts.reduce((a, b) => a + b, 0) / shifts.length : 0) + vs
+      base +
+      (shifts.length ? shifts.reduce((a, b) => a + b, 0) / shifts.length : 0) +
+      vs +
+      counterPart
     if (!best || score > best.score) best = { key: v.key, score }
   }
   return best?.key ?? null
@@ -281,7 +297,11 @@ export function evaluateRecord(meta, contexts, rec, bt, dd) {
   const name = (id) => dd.items.get(Number(id))?.name
   let counted = false
 
-  const variant = recommendedVariant(build, contexts, meta.priors, rec.enemyJungler)
+  const variant = recommendedVariant(build, contexts, meta.priors, rec.enemyJungler, {
+    table: meta.itemCounters,
+    foes: [...(rec.enemies ?? []), rec.enemyJungler].filter(Boolean),
+    weight: meta.tuning?.weights?.counter ?? 1
+  })
   if (variant && rec.core.length >= 1) {
     inc(name(rec.core[0]) === variant ? bt.variant.followed : bt.variant.other, rec.win)
     counted = true

@@ -433,13 +433,17 @@ export function killerFocusAt(timeline, me, minute, foeIds) {
   return best && best[1] >= 0.5 ? best[0] : null
 }
 
-/** Statistiques défensives d'un objet : 'a' armure, 'm' résistance magique, 'h' PV. */
+/**
+ * Statistiques défensives d'un objet : 'a' armure, 'm' résistance magique, 'h' PV ; et 'g' pour un
+ * objet anti-soins (Blessures graves), mesuré de la même façon face aux équipes qui soignent.
+ */
 export function defenseOf(item) {
   const s = item?.stats ?? {}
   return (
     ((s.FlatArmorMod ?? 0) > 0 ? 'a' : '') +
     ((s.FlatSpellBlockMod ?? 0) > 0 ? 'm' : '') +
-    ((s.FlatHPPoolMod ?? 0) > 0 ? 'h' : '')
+    ((s.FlatHPPoolMod ?? 0) > 0 ? 'h' : '') +
+    ((item?.traits ?? []).includes('antiheal') ? 'g' : '')
   )
 }
 

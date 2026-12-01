@@ -17,6 +17,7 @@
 // backtest la vérifie sur les parties du lendemain (evaluateNext).
 
 import { momPrior, posterior } from './stats.mjs'
+import { defenseOf } from './extract.mjs'
 
 /**
  * Rangs évalués (0 = 1er objet légendaire) : du 2e au 6e objet. Les 2e et 3e objets complètent le
@@ -176,6 +177,57 @@ export function leadBucket(lead) {
 const expected = (cell) => ((cell?.[1] ?? 0) + 10) / ((cell?.[0] ?? 0) + 20)
 
 const STATE_CTX = { a: 'ahead', b: 'behind' }
+
+/**
+ * Achats d'un objet par ce champion à ce stade pour qu'il puisse être conseillé (comme l'app depuis
+ * le 1er décembre 2026) : en dessous, son estimation vient presque entièrement des autres champions
+ * du poste (Médaillon de l'Iron Solari sur Lee Sin : 11 achats, l'effet des tanks).
+ */
+export const NEXT_ITEM_MIN = 100
+/** Effet maximal des objets face aux adversaires précis dans le conseil (comme l'app). */
+const COUNTER_CAP = 0.024
+
+const byNameCache = new WeakMap()
+function itemByName(dd, name) {
+  let m = byNameCache.get(dd)
+  if (!m) {
+    m = new Map([...(dd?.items?.values() ?? [])].map((it) => [it.name, it]))
+    byNameCache.set(dd, m)
+  }
+  return m.get(name)
+}
+
+const proven = (g) => !!g && g.followed >= 100 && g.other >= 100 && g.gain - 2 * g.se > 0
+
+/**
+ * Ce que l'app ajoute à l'objet suivant mesuré (depuis le 1er décembre 2026), en victoires :
+ * objets face aux adversaires de la partie (écarts publiés × coefficient du réglage, bornés), et
+ * gain mesuré de la défense adaptée face à une menace (là où il est nettement positif). Le conseil
+ * jugé par le backtest est ainsi celui que l'app donne.
+ */
+export function adviceExtra(meta, rec, k, contexts, dd) {
+  const table = meta?.itemCounters
+  const weight = meta?.tuning?.weights?.counter ?? 1
+  const foes = [...(rec.enemies ?? []), rec.enemyJungler, ...(rec.itemTags?.[k] ?? rec.foeTags ?? [])].filter(Boolean)
+  const fed = fedOf(rec, k)
+  const behind = rec.itemState?.[k] === 'b'
+  const heal = contexts.includes('heal')
+  const d = meta?.defense ?? {}
+  const gain = (kind) => (proven(d[kind]) ? d[kind].gain : 0)
+  return (item) => {
+    let counter = 0
+    const row = table?.[item]
+    if (row) for (const foe of foes) counter += row[foe]?.[1] ?? 0
+    const def = defenseOf(itemByName(dd, item))
+    const defense = Math.max(
+      fed.includes('fedAp') && /m/.test(def) ? gain('fedAp') : 0,
+      fed.includes('fedAd') && /a/.test(def) ? gain('fedAd') : 0,
+      behind && /[amh]/.test(def) ? gain('behind') : 0,
+      heal && /g/.test(def) ? gain('heal') : 0
+    )
+    return Math.max(-COUNTER_CAP, Math.min(COUNTER_CAP, weight * counter)) + defense
+  }
+}
 
 /**
  * Contextes de composition d'un achat : ceux de la partie, sauf dégâts magiques / physiques et
@@ -509,10 +561,18 @@ export function evaluateNext(meta, contexts, rec, bt, dd, oldRecommend) {
     bt.gx ??= GAMMAS.map(() => ({ f: [0, 0], o: [0, 0] }))
     bt.rk ??= {}
     const byRank = (bt.rk[k] ??= GAMMAS.map(() => ({ f: [0, 0], o: [0, 0] })))
+    // Conseil comme l'app : objets assez achetés par ce champion, objets face aux adversaires et
+    // défense mesurée compris (le calcul de calibration, lui, reste sur l'écart mesuré seul).
+    const extra = adviceExtra(meta, rec, k, contexts, dd)
+    const eligible = ranked
+      .filter((y) => y.games >= NEXT_ITEM_MIN)
+      .map((y) => ({ ...y, extra: extra(y.item) }))
+    if (!eligible.length) eligible.push({ ...ranked[0], extra: 0 })
     GAMMAS.forEach((gamma, i) => {
-      let best = ranked[0]
-      for (const y of ranked)
-        if (y.lift + gamma * y.share > best.lift + gamma * best.share) best = y
+      let best = eligible[0]
+      for (const y of eligible)
+        if (y.lift + y.extra + gamma * y.share > best.lift + best.extra + gamma * best.share)
+          best = y
       const side = best.item === actual ? 'f' : 'o'
       const cell = bt.g[i][side]
       cell[0] += 1
@@ -584,7 +644,7 @@ export function evaluateSwap(meta, contexts, rec, bt, dd) {
     for (const cand of Object.keys(next.base)) {
       if (names.includes(cand)) continue
       const e = nextEstimate(next, cand, others, ctx)
-      if (!e || e.excluded) continue
+      if (!e || e.excluded || e.games < NEXT_ITEM_MIN) continue
       const gain = score(e) - score(mine)
       if (!best || gain > best.gain) best = { buy: cand, gain }
     }
@@ -739,15 +799,24 @@ export function nextModel(bt) {
  * C'est la règle que l'app appliquait d'office (« priorité à la défense ») ; elle ne l'applique plus
  * que si cette mesure la confirme. state.defense : { contexte : { d, o : [achats, victoires en plus] } }.
  */
-const DEFENSE_OF = { fedAp: /m/, fedAd: /a/, behind: /[amh]/ }
+//
+// Depuis le 1er décembre 2026, de même pour l'anti-soins (heal) : face à une équipe qui soigne
+// beaucoup (contexte 'heal' de la partie), les objets anti-soins gagnent-ils plus que les autres
+// achats ? L'app ne l'impose plus d'office : seulement si cette mesure le confirme.
+const DEFENSE_OF = { fedAp: /m/, fedAd: /a/, behind: /[amh]/, heal: /g/ }
 
-export function addDefense(state, rec, expect) {
+export function addDefense(state, rec, expect, contexts = []) {
   const items = rec.items ?? []
+  const heal = contexts.includes('heal')
   for (let k = 1; k < items.length; k++) {
     const e = expect?.[k]
     if (typeof e !== 'number') continue
     const def = rec.itemDef?.[k] ?? ''
-    const ctx = [...fedOf(rec, k), ...(rec.itemState?.[k] === 'b' ? ['behind'] : [])]
+    const ctx = [
+      ...fedOf(rec, k),
+      ...(rec.itemState?.[k] === 'b' ? ['behind'] : []),
+      ...(heal ? ['heal'] : [])
+    ]
     for (const c of new Set(ctx)) {
       const re = DEFENSE_OF[c]
       if (!re) continue

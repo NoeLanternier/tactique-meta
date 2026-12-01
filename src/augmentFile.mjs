@@ -8,7 +8,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { describeAugments } from './augmentText.mjs'
 import { AUGMENT_LISTS } from './modes.mjs'
 
-export const AUGMENT_FILE_VERSION = 1
+// 2 (1er décembre 2026) : vitesse d'attaque convertie retirée de ce que renforce l'augment.
+export const AUGMENT_FILE_VERSION = 2
 
 /** Chaînes du jeu (≈ 30 Mo par langue). */
 export const stringTableUrl = (lang) =>

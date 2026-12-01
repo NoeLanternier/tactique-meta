@@ -222,6 +222,11 @@ test('backtest : famille et objets recommandés', () => {
   }
   assert.equal(recommendedVariant(build, ['all', 'ap']), 'Sundered Sky')
   assert.equal(recommendedVariant(build, ['all']), 'Eclipse')
+  // Objets du cœur face aux adversaires de la partie (comme l'app) : l'autre famille passe devant.
+  const counters = { table: { 'Sundered Sky': { Darius: [400, 0.02] } }, foes: ['Darius'], weight: 1 }
+  const cored = { ...build, variants: build.variants.map((v) => ({ ...v, core: [v.key, 'Black Cleaver'] })) }
+  assert.equal(recommendedVariant(cored, ['all'], undefined, null, counters), 'Sundered Sky')
+  assert.equal(recommendedVariant(cored, ['all'], undefined, null, { ...counters, weight: 0 }), 'Eclipse')
   assert.deepEqual(recommendedItems(build, ['all']), [
     'Guardian Angel',
     'Maw of Malmortius',

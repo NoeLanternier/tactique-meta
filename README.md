@@ -81,7 +81,8 @@ soigne et encaisse davantage : les valeurs observées liaient le contexte à l'i
    aussi tous les champions vus dans l'équipe adverse, quel que soit leur poste (`threats` :
    parties, taux de victoire de leur équipe, taux de ban), pour les conseils de ban.
 10. **Backtest** : chaque nouvelle partie est comparée à la méta précédente avant d'être ajoutée
-    (famille recommandée suivie ou non ; chaque achat du 4e au 6e objet parmi les objets
+    (famille recommandée suivie ou non, choisie comme l'app, objets du cœur face aux adversaires
+    compris depuis le 1er décembre 2026 ; chaque achat du 4e au 6e objet parmi les objets
     conseillés à ce moment, ou non, comparés au même rang ; et le conseil d'objet suivant, à or
     égal, voir « Objet suivant » ; et les runes, bottes, départ, compétences, familier, moment des
     bottes et sorts que l'app aurait conseillés, voir « Choix de début de partie »). Le taux de
@@ -202,15 +203,18 @@ positive, avec un écart plus grand (≈ 2 points).
   30 % de plus que la moyenne de son équipe et 1 500 pièces d'or de plus, ou celui qui cause la
   plupart de tes morts récentes (1 par mort, 0,5 par assistance, moitié moins toutes les 10 minutes,
   au moins la moitié, `itemFocus`), selon ses dégâts du moment (profil corrigé par ses objets ;
-  `fedAp` : surtout magiques, `fedAd` : surtout physiques). L'app impose toujours un objet
-  anti-soins face à une équipe qui soigne beaucoup, sauf si la mesure le contredit pour ce
-  champion.
+  `fedAp` : surtout magiques, `fedAd` : surtout physiques). L'app n'impose un objet anti-soins
+  face à une équipe qui soigne beaucoup que si la collecte mesure qu'il y fait gagner (voir
+  « Défense face à une menace » ; d'office jusqu'au 1er décembre 2026).
 - **Lissage mesuré**, comme le reste (`priors.nx0`, `nxJ`, `nxC`) : l'écart propre est rapproché
   de l'écart moyen de l'objet sur tous les champions, les interactions sont rapprochées de 0.
 
 L'app reprend la même estimation (`engine/nextItems.ts`, vérifiée par un test de parité) et choisit
-les objets un par un : le suivant est celui qui gagne le plus après les objets déjà prévus,
-corrigé par les besoins de la partie (règles, adversaires précis, tes parties).
+les objets un par un : le suivant est celui qui gagne le plus après les objets déjà prévus, parmi
+ceux que ce champion achète au moins 100 fois à ce stade (en dessous, l'estimation serait celle des
+autres champions), corrigé par des mesures seulement depuis le 1er décembre 2026 : objets face aux
+adversaires précis (écarts × coefficient du réglage), défense face à une menace (gain mesuré, là où
+il est nettement positif), tes parties. Le backtest juge ce même conseil (`adviceExtra`).
 
 **Preuve hors échantillon.** Chaque nuit, avant d'ajouter les nouvelles parties, chaque achat du
 3e au 6e objet est comparé au conseil de la méta de la veille (`backtest.next` dans `meta.json`) :
@@ -229,9 +233,11 @@ corrigé par les besoins de la partie (règles, adversaires précis, tes parties
 **Défense face à une menace** (`meta.defense`) : quand une menace fait surtout des dégâts magiques
 (`fedAp`) ou physiques (`fedAd`), ou quand l'équipe est en retard (`behind`), les achats défensifs
 adaptés (RM, armure ; en retard, armure, RM ou PV) sont comparés aux autres achats faits dans la
-même situation, à avance égale (`gain`, `se`). L'app ne donne la priorité à la défense (règles
-écrites à la main) que là où elle est nettement gagnante ; ailleurs, l'objet suivant mesuré, qui
-tient compte de ces situations, décide.
+même situation, à avance égale (`gain`, `se`). De même pour l'anti-soins face à une équipe qui
+soigne beaucoup (`heal`, depuis le 1er décembre 2026). Depuis cette date, l'app ajoute ce gain mesuré
+aux objets adaptés (et impose l'anti-soins) là seulement où il est nettement positif, au lieu des
+règles écrites à la main ; ailleurs, l'objet suivant mesuré, qui tient compte de ces situations,
+décide seul.
 
 **Échanges en fin de build** (`backtest.swap`) : au 5e objet légendaire, l'échange le plus rentable
 d'après l'objet suivant (vendre un objet, hors deux premiers objets du cœur, en acheter un autre) est

@@ -123,6 +123,10 @@ export function augmentTags(raw) {
   // Conversion (ADAPt : dégâts d'attaque convertis en puissance) : seul le résultat compte.
   if (/Convert[^.]*to (<scaleAP>)?Ability Power/.test(t)) delete tags.ad
   if (/Convert[^.]*to (<scaleAD>)?(Bonus )?Attack Damage/.test(t)) delete tags.ap
+  // Vitesse d'attaque convertie (Puriste - Lanceur de compétence : en accélération) : elle ne sert
+  // plus, les objets de vitesse d'attaque ne vont pas avec l'augment.
+  if (/[Cc]onvert(?:(?!\b(?:in)?to\b)[^.])*Attack Speed(?:(?!\b(?:in)?to\b)[^.])*\b(?:in)?to\b/.test(t))
+    delete tags.as
   return tags
 }
 
