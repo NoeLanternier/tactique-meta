@@ -99,7 +99,7 @@ soigne et encaisse davantage : les valeurs observées liaient le contexte à l'i
     la veille), mesure combien chaque critère du moteur de l'app prédit réellement la victoire
     (force du champion, jungler adverse, alliés et adversaires, composition adverse, équilibre de
     l'équipe, famille de build, runes / bottes / familier / compétences, objets face aux
-    adversaires). Chaque critère reçoit un coefficient (1 = poids actuel, borné entre 0 et 3,
+    adversaires). Chaque critère reçoit un coefficient (1 = poids actuel, borné entre 0 et 5,
     rapproché de 1 s'il est mal mesuré), publié dans `meta.json` (`tuning`) dès 2 000 parties :
     l'app multiplie chaque critère par son coefficient. Un critère ajouté (composition adverse et
     équilibre de l'équipe, 1er décembre 2026) garde les parties déjà comptées et se mesure sur les
@@ -228,7 +228,9 @@ il est nettement positif), tes parties. Le backtest juge ce même conseil (`advi
   côté) ;
 - l'ancien conseil (objets les plus construits selon le contexte), jugé de la même façon sur les
   achats du 4e au 6e objet (`old`) ;
-- le gain par rang avec le poids retenu (`ranks` : '1' = 2e objet… '5' = 6e objet).
+- le gain par rang avec le poids retenu (`ranks` : '1' = 2e objet… '5' = 6e objet) ;
+- le gain des seuls achats jugés depuis la dernière version du conseil (`since` : `v`, `start`,
+  `gain`, `se`) : le backtest du patch mélange sinon l'ancien et le nouveau conseil.
 
 **Défense face à une menace** (`meta.defense`) : quand une menace fait surtout des dégâts magiques
 (`fedAp`) ou physiques (`fedAd`), ou quand l'équipe est en retard (`behind`), les achats défensifs

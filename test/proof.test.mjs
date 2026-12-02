@@ -207,3 +207,17 @@ test('objet suivant : le conseil jugé est celui de l’app (objets rares écart
   assert.equal(extra('Morellonomicon'), 0)
   assert.equal(NEXT_ITEM_MIN, 100)
 })
+
+test('objet suivant : gain publié depuis la dernière version du conseil', async () => {
+  const { emptyNextBacktest, nextBacktestSummary, NEXT_ADVICE } = await import('../src/nextItems.mjs')
+  const bt = emptyNextBacktest()
+  bt.n = 4000
+  bt.g[0] = { f: [2000, 40], o: [2000, 0] }
+  bt.since = { v: NEXT_ADVICE, start: '2026-12-02', g: bt.g.map(() => ({ f: [0, 0], o: [0, 0] })) }
+  bt.since.g[0] = { f: [500, 5], o: [500, 0] }
+  const sum = nextBacktestSummary(bt)
+  assert.equal(sum.since.v, NEXT_ADVICE)
+  assert.equal(sum.since.start, '2026-12-02')
+  assert.equal(sum.since.gain, 0.01)
+  assert.equal(sum.since.followed, 500)
+})

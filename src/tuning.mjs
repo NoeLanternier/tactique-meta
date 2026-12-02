@@ -10,8 +10,9 @@
 // Le coefficient de chaque critère dit combien son écart prédit réellement la victoire : 1 = le
 // moteur a le bon poids, 0,5 = il le surestime de moitié, 1,4 = il le sous-estime. L'app multiplie
 // chaque critère par son coefficient. Les coefficients sont rapprochés de 1 selon leur
-// incertitude (un critère mal mesuré garde son poids actuel) et bornés entre 0 et 3 (2 jusqu'au
-// 20 novembre 2026 : plusieurs critères, bien mesurés, y restaient bloqués).
+// incertitude (un critère mal mesuré garde son poids actuel) et bornés entre 0 et 5 (2 jusqu'au
+// 20 novembre 2026, 3 jusqu'au 2 décembre : des critères bien mesurés y restaient bloqués ; ARAM,
+// choix selon le contexte : 4,7 ± 0,15 mesuré, et ces changements d'option gagnent nettement).
 //
 // Le moteur de l'app (TypeScript) est reproduit ici au plus près. Seule différence : les contextes
 // adverses viennent de ce qui a été observé dans la partie (l'app les estime pendant la draft).
@@ -65,8 +66,8 @@ const FIT_CAP = 0.02
 export const TUNING_VERSION = 3
 /** Écart-type a priori des coefficients autour de 1 (rapprochement selon l'incertitude). */
 const PRIOR_SD = 0.5
-/** Coefficient maximal d'un critère. */
-export const MAX_WEIGHT = 3
+/** Coefficient maximal d'un critère (l'app applique la même borne). */
+export const MAX_WEIGHT = 5
 export const MIN_TUNING_GAMES = 2000
 
 const smooth = (games, wr, prior, k) => (wr * games + prior * k) / (games + k)

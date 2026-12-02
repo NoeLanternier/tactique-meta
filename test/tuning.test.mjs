@@ -217,3 +217,13 @@ test('preuve de la draft : gain observé comparé au gain prévu', () => {
   assert.ok(ratio > 0.2 && ratio < 0.8, `draft ${s.draft.gain} / ${s.draft.predicted}`)
   assert.ok(Math.abs(s.meta.gain - s.meta.predicted) < 3 * s.meta.se, `méta ${s.meta.gain} / ${s.meta.predicted}`)
 })
+
+test('critère bien mesuré au-delà de 3 : plus bloqué à 3 (borne 5)', () => {
+  const t = emptyTuning()
+  for (let i = 0; i < 300000; i++) {
+    const f = { pick: (rand() - 0.5) * 0.08, choiceCtx: (rand() - 0.5) * 0.02 }
+    addTuning(t, f, rand() < 0.5 + f.pick + 4.5 * f.choiceCtx)
+  }
+  const r = solveTuning(t)
+  assert.ok(r.weights.choiceCtx > 3.3 && r.weights.choiceCtx <= 5, `choiceCtx ${r.weights.choiceCtx}`)
+})

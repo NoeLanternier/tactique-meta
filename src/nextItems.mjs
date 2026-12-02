@@ -184,6 +184,13 @@ const STATE_CTX = { a: 'ahead', b: 'behind' }
  * du poste (Médaillon de l'Iron Solari sur Lee Sin : 11 achats, l'effet des tanks).
  */
 export const NEXT_ITEM_MIN = 100
+/**
+ * Version du conseil jugé par le backtest (2 : conseil de l'app depuis le 1er décembre 2026, objets
+ * rares écartés, objets face aux adversaires et défense mesurée compris). Les compteurs `since` ne
+ * gardent que les achats jugés depuis la dernière version : le backtest du patch mélange sinon
+ * l'ancien et le nouveau conseil.
+ */
+export const NEXT_ADVICE = 2
 /** Effet maximal des objets face aux adversaires précis dans le conseil (comme l'app). */
 const COUNTER_CAP = 0.024
 
@@ -568,6 +575,12 @@ export function evaluateNext(meta, contexts, rec, bt, dd, oldRecommend) {
       .filter((y) => y.games >= NEXT_ITEM_MIN)
       .map((y) => ({ ...y, extra: extra(y.item) }))
     if (!eligible.length) eligible.push({ ...ranked[0], extra: 0 })
+    if (bt.since?.v !== NEXT_ADVICE)
+      bt.since = {
+        v: NEXT_ADVICE,
+        start: new Date().toISOString().slice(0, 10),
+        g: GAMMAS.map(() => ({ f: [0, 0], o: [0, 0] }))
+      }
     GAMMAS.forEach((gamma, i) => {
       let best = eligible[0]
       for (const y of eligible)
@@ -577,6 +590,9 @@ export function evaluateNext(meta, contexts, rec, bt, dd, oldRecommend) {
       const cell = bt.g[i][side]
       cell[0] += 1
       cell[1] += ex
+      const sc = bt.since.g[i][side]
+      sc[0] += 1
+      sc[1] += ex
       // (même mesure pour chaque rang : le 2e objet a sa propre preuve.)
       const rc = byRank[i][side]
       rc[0] += 1
@@ -757,7 +773,11 @@ export function nextBacktestSummary(bt) {
       ...(contrastSlope(bt, i) ?? {})
     })),
     calibration: slopeOf(bt.cal),
-    old: gainOf(bt.old)
+    old: gainOf(bt.old),
+    // Achats jugés depuis la dernière version du conseil, avec le poids retenu.
+    ...(best && bt.since && gainOf(bt.since.g[best.i])
+      ? { since: { v: bt.since.v, start: bt.since.start, ...gainOf(bt.since.g[best.i]) } }
+      : {})
   }
 }
 
