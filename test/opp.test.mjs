@@ -106,7 +106,24 @@ test('équipe alliée : alliés surtout magiques ou physiques', () => {
   }
   const c = state.champs.Kaisa
   assert.ok(c.ctxBase.allyAp[0] > 2500 && c.ctxBase.allyAd[0] > 2500)
-  const variants = buildVariants('Kaisa', c, dd, { minGames: 40, priors: measurePriors(state), allowNoRunes: true })
+  // (page de runes connue : un build sans runes valides n'est pas publié.)
+  const rune = (id, name, treeId, row) => [id, { id, name, treeId, row }]
+  const withRunes = {
+    ...dd,
+    runes: new Map([
+      rune(8010, 'Conqueror', 8000, 0),
+      rune(9111, 'Triumph', 8000, 1),
+      rune(9104, 'Legend: Alacrity', 8000, 2),
+      rune(8014, 'Coup de Grace', 8000, 3),
+      rune(8304, 'Magical Footwear', 8300, 1),
+      rune(8347, 'Cosmic Insight', 8300, 3)
+    ]),
+    trees: new Map([
+      [8000, 'Precision'],
+      [8300, 'Inspiration']
+    ])
+  }
+  const variants = buildVariants('Kaisa', c, withRunes, { minGames: 40, priors: measurePriors(state) })
   const ap = variants.find((v) => v.key === 'X')
   const ad = variants.find((v) => v.key === 'A')
   assert.ok(ap.contexts.allyAd[1] > ap.contexts.allyAp[1] + 0.05)

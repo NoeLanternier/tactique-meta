@@ -6,34 +6,16 @@
 // - Master+ (meta.json) sur toutes les régions ;
 // - Or à Émeraude (meta-gold.json) sur quelques régions : l'app la prend pour les joueurs de ces
 //   rangs, et garde la méta Master+ pour ce qui manque.
-// Et les modes (ARAM, modes temporaires : meta-aram.json…), tous rangs confondus,
-// avec une part limitée des requêtes tant que le classé collecte (voir modes.mjs).
+// Seulement les parties classées : depuis le 3 décembre 2026, l'app ne sert plus que la ranked
+// (l'ARAM et les modes ne sont plus collectés, toutes les requêtes vont au classé).
 //
 // Variables : RIOT_API_KEY (obligatoire), REGIONS, GOLD_REGIONS (vide : pas de méta Or), MINUTES,
-// MIN_GAMES, MODES (vide : aucun mode), MODE_REGIONS (par défaut celles de la méta Or).
+// MIN_GAMES, ROLES.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FatalError, PLATFORM_TO_REGION, RiotClient, keyKind } from './riot.mjs'
-import { getJson, loadDdragon } from './ddragon.mjs'
-import { updateAugmentFile } from './augmentFile.mjs'
-import {
-  ROLES,
-  bansOf,
-  extractModePlayers,
-  extractPlayers,
-  extractProfiles,
-  precheck,
-  precheckMode
-} from './extract.mjs'
-import {
-  AUGMENT_LISTS,
-  COLLECTED_MODES,
-  DISCOVERED_MAX,
-  INACTIVE_AFTER,
-  MODES,
-  MODE_KEYS,
-  MODE_SHARE
-} from './modes.mjs'
+import { loadDdragon } from './ddragon.mjs'
+import { ROLES, bansOf, extractPlayers, extractProfiles, precheck } from './extract.mjs'
 import {
   addBans,
   addProfiles,
@@ -73,19 +55,8 @@ const config = {
   minGames: Number(arg('min-games', process.env.MIN_GAMES || '40')),
   // Postes : une méta par poste (meta.json pour la jungle, meta-top.json, meta-mid.json…).
   roles: list(arg('roles', process.env.ROLES || ROLES.join(','))).filter((r) => ROLES.includes(r)),
-  matchesPerPlayer: 20,
-  // Modes (ARAM, modes temporaires) : une méta par mode (meta-aram.json…), collectés sur quelques
-  // régions avec une part limitée des requêtes (voir MODE_SHARE). Vide : aucun. Les modes privés
-  // (ARAM Mayhem, Mêlée : parties non publiées par Riot) ne sont jamais interrogés.
-  modes: list(arg('modes', process.env.MODES ?? COLLECTED_MODES.join(','))).filter(
-    (m) => MODE_KEYS.includes(m) && !MODES[m].private
-  ),
-  modeRegions: list(arg('mode-regions', process.env.MODE_REGIONS || '')),
-  modeMatchesPerPlayer: 10
+  matchesPerPlayer: 20
 }
-// Régions des modes : par défaut celles de la méta Or (euw1, na1), sinon la première région.
-if (!config.modeRegions.length)
-  config.modeRegions = config.goldRegions.length ? config.goldRegions : config.regions.slice(0, 1)
 
 /** Définition des contextes adverses des métas publiées (composition attendue, voir aggregate). */
 const CONTEXT_KIND = 'composition'
@@ -127,31 +98,18 @@ function shuffle(items) {
   return items
 }
 
-/** Joueurs (puuid) d'une partie. */
-function matchPlayers(match) {
-  const out = new Set()
-  for (const p of match?.metadata?.participants ?? []) if (typeof p === 'string' && p) out.add(p)
-  for (const p of match?.info?.participants ?? [])
-    if (typeof p?.puuid === 'string' && p.puuid) out.add(p.puuid)
-  return [...out]
-}
-
-async function ladder(riot, platform, bracket, lane = 'main') {
+async function ladder(riot, platform, bracket) {
   const puuids = []
   const add = async (entry) => {
     if (entry.puuid) puuids.push(entry.puuid)
     else if (entry.summonerId) {
       // Anciennes réponses sans puuid : on passe par le profil d'invocateur.
-      const s = await riot.get(platform, `/lol/summoner/v4/summoners/${entry.summonerId}`, lane)
+      const s = await riot.get(platform, `/lol/summoner/v4/summoners/${entry.summonerId}`)
       if (s?.puuid) puuids.push(s.puuid)
     }
   }
   for (const tier of bracket.apex ?? []) {
-    const league = await riot.get(
-      platform,
-      `/lol/league/v4/${tier}/by-queue/RANKED_SOLO_5x5`,
-      lane
-    )
+    const league = await riot.get(platform, `/lol/league/v4/${tier}/by-queue/RANKED_SOLO_5x5`)
     for (const entry of league?.entries ?? []) await add(entry)
   }
   for (const tier of bracket.tiers ?? []) {
@@ -160,8 +118,7 @@ async function ladder(riot, platform, bracket, lane = 'main') {
       for (let page = first; page < first + bracket.pages; page++) {
         const entries = await riot.get(
           platform,
-          `/lol/league/v4/entries/RANKED_SOLO_5x5/${tier}/${division}?page=${page}`,
-          lane
+          `/lol/league/v4/entries/RANKED_SOLO_5x5/${tier}/${division}?page=${page}`
         )
         for (const entry of entries ?? []) await add(entry)
       }
@@ -249,25 +206,15 @@ function watchMemory() {
 
 async function main() {
   watchMemory()
-  for (const r of new Set([...BRACKETS.flatMap((b) => b.regions), ...config.modeRegions])) {
+  for (const r of new Set(BRACKETS.flatMap((b) => b.regions))) {
     if (!PLATFORM_TO_REGION[r]) throw new FatalError(`Région inconnue : "${r}" (ex. euw1, kr, na1)`)
   }
   if (!config.roles.length) throw new FatalError(`Aucun poste valide (ex. ${ROLES.join(',')})`)
   const riot = new RiotClient(config.apiKey)
   const dd = await loadDdragon()
-  // Augments des modes (données du jeu, pas de parties) : en parallèle de la collecte.
-  const augmentFile = updateAugmentFile(join(OUT_DIR, 'meta-augments.json'), dd, getJson).then(
-    (msg) => msg && log(`[Augments] ${msg}`),
-    (e) => log(`[Augments] indisponibles (${e.message}) : fichier précédent gardé.`)
-  )
   log(
     `Patch ${dd.patch} (Data Dragon ${dd.version}) — ${config.minutes} min — postes ${config.roles.join(', ')} — ` +
       BRACKETS.map((b) => `${b.label} : ${b.regions.join(', ')}`).join(' ; ')
-  )
-  log(
-    `Modes privés, non publiés par Riot (pas collectés) : ${MODE_KEYS.filter((m) => MODES[m].private)
-      .map((m) => MODES[m].label)
-      .join(', ')}`
   )
 
   const deadline = Date.now() + config.minutes * 60_000
@@ -304,154 +251,11 @@ async function main() {
     })
   }
 
-  // Modes : un état et une méta par mode (état dans state/modes/<mode>/).
-  const modeRuns = config.modes.map((mode) => {
-    const slot = {
-      role: mode,
-      label: MODES[mode].label,
-      stateDir: join(OUT_DIR, 'state', 'modes', mode),
-      metaFile: join(OUT_DIR, `meta-${mode}.json`)
-    }
-    const state = loadState(slot, dd, null)
-    return {
-      mode,
-      ...slot,
-      state,
-      previous: existsSync(slot.metaFile) ? JSON.parse(readFileSync(slot.metaFile, 'utf-8')) : null,
-      processed: new Set(state.processed ?? []),
-      counters: { matches: 0, kept: 0, skipped: {} },
-      records: 0,
-      tried: 0,
-      hits: 0,
-      active: true
-    }
-  })
-  // Part des requêtes des modes : plus grande avec une clé de production.
-  const updateShare = () => {
-    if (!riot.appLimits) return
-    riot.modeShare =
-      keyKind(riot.appLimits) === 'production' ? MODE_SHARE.production : MODE_SHARE.personal
-  }
-
-  async function collectModes(platform) {
-    if (!modeRuns.length) return
-    const region = PLATFORM_TO_REGION[platform]
-    // Joueurs : d'abord ceux trouvés dans les parties du mode (ils y jouent : presque chaque
-    // requête rapporte des parties), sinon ceux du classement Or à Émeraude de la région (plus de
-    // parties hors classé), sinon Master+.
-    const bracket =
-      BRACKETS.find((b) => b.key === 'gold' && b.regions.includes(platform)) ??
-      BRACKETS.find((b) => b.regions.includes(platform)) ??
-      BRACKETS[0]
-    if (!bracket) return
-    const ladderPlayers = await ladder(riot, platform, bracket, 'mode')
-    updateShare()
-    log(`[Modes] [${platform}] ${ladderPlayers.length} joueurs`)
-    // Par mode : file des joueurs découverts, joueurs déjà interrogés, avancée dans le classement.
-    const lanes = new Map(
-      modeRuns.map((run) => [run.mode, { queue: [], seen: new Set(), next: 0 }])
-    )
-    const nextPlayer = (run) => {
-      const lane = lanes.get(run.mode)
-      while (lane.queue.length) {
-        const p = lane.queue.shift()
-        if (!lane.seen.has(p)) return p
-      }
-      while (lane.next < ladderPlayers.length) {
-        const p = ladderPlayers[lane.next++]
-        if (!lane.seen.has(p)) return p
-      }
-      return null
-    }
-    for (;;) {
-      if (Date.now() > deadline) break
-      let busy = false
-      // Un joueur par mode à tour de rôle : chaque mode actif garde sa part.
-      for (const run of modeRuns) {
-        if (!run.active || Date.now() > deadline) continue
-        const puuid = nextPlayer(run)
-        if (!puuid) continue
-        busy = true
-        const lane = lanes.get(run.mode)
-        lane.seen.add(puuid)
-        await collectModePlayer(run, region, puuid, lane)
-      }
-      if (!busy) break
-    }
-  }
-
-  async function collectModePlayer(run, region, puuid, lane) {
-    const queue = MODES[run.mode].queues[0]
-    const ids = await riot.get(
-      region,
-      `/lol/match/v5/matches/by-puuid/${puuid}/ids?queue=${queue}&startTime=${run.state.patchStart}&count=${config.modeMatchesPerPlayer}`,
-      'mode'
-    )
-    if (!run.active) return
-    run.tried++
-    if (ids?.length) run.hits++
-    // Mode temporaire absent en ce moment : on cesse de l'interroger pour cette collecte.
-    if (MODES[run.mode].temporary && run.hits === 0 && run.tried >= INACTIVE_AFTER) {
-      run.active = false
-      log(`[${run.label}] aucune partie récente : mode absent, plus interrogé jusqu'à la prochaine collecte.`)
-      return
-    }
-    for (const matchId of ids ?? []) {
-      if (Date.now() > deadline) break
-      if (run.processed.has(matchId)) continue
-      run.processed.add(matchId)
-      const match = await riot.get(region, `/lol/match/v5/matches/${matchId}`, 'mode')
-      run.counters.matches++
-      // Joueurs de la partie : ils jouent à ce mode, on lira leurs parties ensuite.
-      for (const p of matchPlayers(match))
-        if (p !== puuid && !lane.seen.has(p) && lane.queue.length < DISCOVERED_MAX) lane.queue.push(p)
-      const check = precheckMode(match, dd.patch, run.mode)
-      if (check !== 'ok') {
-        run.counters.skipped[check] = (run.counters.skipped[check] ?? 0) + 1
-        continue
-      }
-      const timeline = await riot.get(region, `/lol/match/v5/matches/${matchId}/timeline`, 'mode')
-      if (!timeline) continue
-      // Profils des champions : ceux du mode s'il en a assez, sinon ceux du classé.
-      const profiles =
-        Object.keys(run.state.profiles ?? {}).length >= 50
-          ? run.state.profiles
-          : (runs[0]?.main.profiles ?? {})
-      for (const rec of extractModePlayers(match, timeline, dd, run.mode)) {
-        rec.enemy = expectedEnemy(profiles, rec.enemies ?? [])
-        rec.ally = expectedEnemy(profiles, rec.allies ?? [])
-        rec.itemFedCtx = threatContexts(profiles, rec.itemFoes, rec.itemFocus)
-        rec.itemComp = purchaseContexts(profiles, rec.itemFoes)
-        if (
-          run.previous?.patch === dd.patch &&
-          run.previous?.contexts === CONTEXT_KIND &&
-          run.previous?.priors
-        ) {
-          const contexts = [...classifyContexts(run.state, rec.enemy, rec.ally), ...(rec.lane ?? [])]
-          evaluateRecord(run.previous, contexts, rec, run.state.backtest, dd)
-          if (run.previous.priors.against) {
-            const features = tuningFeatures(run.previous, rec, contexts, dd)
-            addTuning(run.state.tuning, features, rec.win)
-            addDraftProof(run.state.backtest, run.previous, features, rec.win)
-          }
-        }
-        addRecord(run.state, rec)
-        run.records++
-      }
-      addProfiles(run.state, extractProfiles(match, dd))
-      addBans(run.state, bansOf(match, dd))
-      run.counters.kept++
-      if (run.counters.kept % 100 === 0)
-        log(`[${run.label}] ${run.counters.kept} parties analysées (${riot.stats.requests} requêtes)`)
-    }
-  }
-
   async function collect(run, platform) {
     const { bracket, roles, main, processed, counters, quality } = run
     const region = PLATFORM_TO_REGION[platform]
     const players = await ladder(riot, platform, bracket)
     log(`[${bracket.label}] [${platform}] ${players.length} joueurs`)
-    updateShare()
     if (riot.appLimits && !keyLogged) {
       keyLogged = true
       const fmt = riot.appLimits.map(([max, w]) => `${max}/${w / 1000} s`).join(', ')
@@ -527,22 +331,16 @@ async function main() {
     }
   }
 
-  await Promise.all([
-    ...runs.flatMap((run) =>
+  await Promise.all(
+    runs.flatMap((run) =>
       run.bracket.regions.map((p) =>
         collect(run, p).catch((e) => {
           if (e instanceof FatalError) throw e
           log(`[${run.bracket.label}] [${p}] erreur : ${e.message}`)
         })
       )
-    ),
-    ...config.modeRegions.map((p) =>
-      collectModes(p).catch((e) => {
-        if (e instanceof FatalError) throw e
-        log(`[Modes] [${p}] erreur : ${e.message}`)
-      })
     )
-  ])
+  )
 
   // Contrôle des données avant d'écrire quoi que ce soit : si Riot change le format de ses
   // réponses, la collecte échoue (GitHub prévient par e-mail) au lieu de publier une méta faussée.
@@ -560,15 +358,13 @@ async function main() {
   // imprécise, en est rapprochée (voir momPrior).
   const evidence = poolEvidence(runs.flatMap((run) => [...run.roles.values()].map((s) => s.state)))
 
-  let srPublishedProfiles = null
   for (const { bracket, roles, main, processed, counters, quality } of runs) {
     main.processed = [...processed]
     log(
       `[${bracket.label}] terminé : ${counters.kept} nouvelles parties (${counters.matches} lues, ignorées : ${JSON.stringify(counters.skipped)})`
     )
     log(`[${bracket.label}] contrôle des données : ${JSON.stringify(quality)}`)
-    // Poste principal d'abord : ses profils de champions servent aux métas des autres postes (et
-    // à celles des modes tant qu'ils n'en ont pas assez).
+    // Poste principal d'abord : ses profils de champions servent aux métas des autres postes.
     const ordered = [...roles.values()].sort((a, b) => (a.role === mainRole ? -1 : b.role === mainRole ? 1 : 0))
     let profiles = null
     for (const slot of ordered) {
@@ -591,7 +387,6 @@ async function main() {
       meta.contexts = CONTEXT_KIND
       if (slot.role === mainRole) profiles = meta.profiles
       else if (profiles) meta.profiles = profiles
-      if (slot.role === mainRole && bracket.key === 'master') srPublishedProfiles = meta.profiles
       // Sans mise en page : environ 65 % plus léger à télécharger pour l'app.
       writeFileSync(slot.metaFile, JSON.stringify(meta) + '\n')
 
@@ -611,50 +406,7 @@ async function main() {
       else log(`${L} réglage du moteur : ${Math.round(state.tuning.n)} parties (il en faut 2000)`)
     }
   }
-  // Modes : même calcul que pour un poste, avec la mesure regroupée des modes entre eux (leurs
-  // écarts n'ont pas la taille de ceux de la Faille).
-  const modeEvidence = poolEvidence(modeRuns.map((r) => r.state))
-  const srProfiles = srPublishedProfiles
-  for (const run of modeRuns) {
-    const { state, previous } = run
-    state.processed = [...run.processed]
-    const L = `[${run.label}]`
-    log(
-      `${L} terminé : ${run.counters.kept} nouvelles parties (${run.counters.matches} lues, ignorées : ${JSON.stringify(run.counters.skipped)})`
-    )
-    // Mode absent et aucune donnée sur ce patch : on garde la méta et l'état précédents tels quels.
-    if (!run.records && Object.keys(state.champs ?? {}).length === 0) continue
-    state.updatedAt = new Date().toISOString()
-    const json = compactJson(state, run.label)
-    writeFileSync(join(run.stateDir, `${dd.patch}.json`), json)
-    for (const f of readdirSync(run.stateDir))
-      if (f.endsWith('.json') && f !== `${dd.patch}.json`) rmSync(join(run.stateDir, f))
-    const ownProfiles = Object.keys(state.profiles ?? {}).length >= 50
-    const meta = buildMeta(state, dd, previous, {
-      minGames: config.minGames,
-      role: run.mode,
-      mode: run.mode,
-      evidence: modeEvidence,
-      ...(ownProfiles || !srProfiles ? {} : { profiles: srProfiles })
-    })
-    meta.bracket = 'all'
-    meta.role = run.mode
-    meta.contexts = CONTEXT_KIND
-    if (Object.keys(meta.profiles ?? {}).length < 50 && srProfiles) meta.profiles = srProfiles
-    writeFileSync(run.metaFile, JSON.stringify(meta) + '\n')
-    const mb = (json.length / 1e6).toFixed(1)
-    log(
-      `${L} ${run.records} joueurs ajoutés, ${meta.sampleGames} sur le patch, ${meta.freshBuilds} builds à jour (état : ${mb} Mo).`
-    )
-    log(`${L} lissages mesurés : ${JSON.stringify(meta.priors)}`)
-    if (meta.features) log(`${L} runes et augments utilisés : ${JSON.stringify(meta.features)}`)
-    if (meta.augmentInfo)
-      log(`${L} ${Object.keys(meta.augmentInfo).length} augments publiés, lissage ${JSON.stringify(meta.augmentPriors)}`)
-  }
-  await augmentFile
-  log(
-    `Requêtes : ${riot.stats.requests} (classé ${riot.stats.lanes.main}, modes ${riot.stats.lanes.mode}), limites atteintes : ${riot.stats.rateLimited}.`
-  )
+  log(`Requêtes : ${riot.stats.requests}, limites atteintes : ${riot.stats.rateLimited}.`)
   log(`[Mémoire] au plus fort : ${gb(memory.peak)} Go (dont ${gb(memory.heapPeak)} Go d'objets).`)
 }
 

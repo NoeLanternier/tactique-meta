@@ -117,7 +117,7 @@ les données s'affinent donc de jour en jour jusqu'au patch suivant. Au changeme
 données du patch précédent sont reprises avec un poids de 25 % pour des builds stables dès le
 premier jour, sans les « miettes » (cases valant moins d'une demi-partie une fois reprises : pages
 de runes et combinaisons vues une seule fois). Sans cela, chaque patch transmettait toute sa traîne
-au suivant et l'état ne faisait que grossir (l'état ARAM repartirait à 111 Mo au lieu de 20 Mo).
+au suivant et l'état ne faisait que grossir.
 En cours de patch, ces miettes ne sont retirées que si un état dépasse 250 Mo. Les métas sont
 publiées avant l'enregistrement de l'état : si celui-ci échoue, l'app reçoit quand même la
 nouvelle méta.
@@ -307,55 +307,14 @@ les bottes au moment le plus courant pour le champion, sauf si un autre gagne ne
 Ces mesures demandent beaucoup de parties par adversaire : avec peu de données, l'écart lissé est
 proche de zéro et l'app garde le choix habituel. La clé de production multipliera les données.
 
-## Modes : ARAM, modes temporaires (et ARAM Mayhem)
+## Classé seulement
 
-En plus du classé, la collecte lit les parties de plusieurs modes, chacun avec sa méta
-(`meta-aram.json`, `meta-arurf.json`, `meta-urf.json`, `meta-ofa.json`) et son état
-(`state/modes/<mode>/`) :
-
-| Mode | File interrogée | Carte | Particularités |
-| --- | --- | --- | --- |
-| ARAM | 450 | Abîme hurlant | champions au hasard, banc et relances |
-| ARURF, URF, Un pour tous | 900, 1900, 1020 | Faille | temporaires |
-| ARAM Mayhem, Mayhem Classic-ish, Mêlée | 2400, 2450, 2300 | — | **privés : pas collectés** |
-
-- **Modes privés** : Riot ne publie pas les parties d'ARAM Mayhem (et de ses variantes, ni de la
-  Mêlée) dans son API. Elles n'apparaissent pas dans les listes de parties d'un joueur, et les
-  lire renvoie « accès refusé ». C'est volontaire : Riot ne veut pas de taux de victoire calculés
-  sur ces modes ([developer-relations #1109](https://github.com/RiotGames/developer-relations/issues/1109),
-  [#1204](https://github.com/RiotGames/developer-relations/issues/1204)). Ils ne sont donc jamais
-  interrogés. L'app utilise pour ARAM Mayhem la méta ARAM (même carte, mêmes objets, sans les
-  runes) et classe les augments d'après ce qu'ils renforcent (voir `meta-augments.json`). Le
-  calcul des statistiques d'augments (`augmentInfo`, `augmentItems`, `augmentPairs` dans
-  aggregate.mjs, testé) reste prêt si Riot ouvre un jour ces données.
-- **Joueurs** : d'abord ceux trouvés dans les parties du mode déjà lues (ils y jouent, donc
-  presque chaque requête rapporte des parties), puis ceux du classement Or à Émeraude des régions
-  de la méta Or (`MODE_REGIONS` pour en choisir d'autres). Tous rangs confondus : les modes n'ont
-  qu'un niveau de données. (Avant : uniquement les joueurs classés, qui jouent peu en ARAM :
-  environ 35 requêtes par partie ARAM trouvée ; maintenant environ 2.)
-- **Budget** : la clé est partagée avec le classé. Tant que le classé collecte, les modes ne
-  prennent pas plus de **25 %** des requêtes de chaque serveur (40 % avec une clé de production) ;
-  quand le classé a fini, ils prennent tout le reste. Les modes actifs avancent chacun leur tour.
-- **Modes temporaires** : si aucun des 25 premiers joueurs n'a de partie récente dans ce mode, il
-  n'est plus interrogé jusqu'à la collecte suivante ; sa méta et son état précédents sont gardés.
-- **Par partie**, les dix joueurs comptent (pas de poste) : builds, départs, bottes, compétences,
-  alliés et adversaires (pas d'adversaire direct), équilibre de l'équipe, objets selon l'état de
-  la partie, avec les objets finaux de la carte du mode. Repères propres aux modes : or et
-  dégâts aux champions par minute, morts par 10 minutes, part des dégâts de l'équipe.
-- **Runes et augments** : la méta indique ce qui est réellement utilisé dans les parties
-  (`features`).
-
-### meta-augments.json : les augments (données du jeu)
-
-Les augments d'ARAM Mayhem et de Mayhem Classic-ish (listes `KIWI` et `KIWI_JADE` du jeu), sans
-aucune statistique de parties : nom anglais et français, rareté, icône, description (anglais et,
-quand CommunityDragon répond, français), objet amélioré (« Upgrade Infinity Edge »), objets
-finaux cités (quêtes « Possède … ») et ce que l'augment renforce (`tags` : puissance, dégâts
-d'attaque, attaques, vitesse d'attaque, critiques, effets à l'impact, compétences, accélération,
-ultime, résistances, soins, boucliers, alliés, vol de vie, mana, vitesse, contrôles, or, sorts
-d'invocateur). Les descriptions viennent des chaînes du jeu (`lol.stringtable.json`, ≈ 30 Mo
-par langue) : le fichier n'est recalculé qu'au changement de patch, quand un augment apparaît,
-ou si le français manquait la fois précédente.
+Depuis le 3 décembre 2026, la collecte ne lit plus que des parties classées (solo/duo) : l'app ne
+sert plus que la ranked, et l'ARAM, ARAM Mayhem et les modes temporaires ne lui apprennent rien.
+`meta-aram.json`, `meta-augments.json` et l'état `state/modes/` ne sont plus produits (le workflow
+retire les anciens fichiers de la branche `meta` et l'ancien état de la branche `data`). Toutes les
+requêtes de la clé vont au classé (avant, les modes en prenaient jusqu'à 25 %, 40 % avec une clé de
+production).
 
 ## Commandes
 
@@ -366,7 +325,7 @@ npm start                         # collecte complète (90 min par défaut ; sur
 npm test                          # tests sur données simulées
 ```
 
-Options : `--minutes 90`, `--roles jungle,mid`, `--regions euw1,kr,na1`, `--gold-regions euw1` (vide : pas de méta Or), `--modes aram,urf` (vide : aucun mode ; les modes privés sont ignorés), `--mode-regions euw1`, `--min-games 40`, `--out dossier`.
+Options : `--minutes 90`, `--roles jungle,mid`, `--regions euw1,kr,na1`, `--gold-regions euw1` (vide : pas de méta Or), `--min-games 40`, `--out dossier`.
 
 ## Limites
 

@@ -15,7 +15,6 @@ import {
   oppRows,
   pooledItemLifts
 } from './priors.mjs'
-import { legendaryOn } from './ddragon.mjs'
 import {
   addDefense,
   addNext,
@@ -29,7 +28,6 @@ import {
   pooledNext,
   publishLead
 } from './nextItems.mjs'
-import { MODES } from './modes.mjs'
 import { choicesSummary, draftProofSummary, emptyDraftProof } from './backtest.mjs'
 
 export const STATE_VERSION = 7
@@ -215,8 +213,6 @@ function champState(state, champ) {
   c.optVs ??= {}
   c.duel ??= {}
   c.open ??= { g: 0, top: 0, firstN: 0, firstMin: 0, lanes: {} }
-  // ARAM Mayhem : augments choisis avec ce champion { augment: [g, w] }.
-  c.aug ??= {}
   // Objet suivant (3e au 6e objet) : décisions avec leur victoire attendue (voir nextItems.mjs).
   c.nx ??= { '*': {}, a: {}, x: {} }
   return c
@@ -260,9 +256,6 @@ function familyState(c, firstItem) {
   for (const k of FAMILY_MAPS) f[k] ??= {}
   return f
 }
-
-/** Repères propres aux modes sans voie (ARAM…), en plus des autres. */
-export const MODE_BENCH_KEYS = ['goldPerMin', 'dmgPerMin', 'deathsPer10', 'dmgShare']
 
 /** Repères mesurés : somme et nombre de valeurs pour chaque indicateur. */
 export const BENCH_KEYS = [
@@ -367,34 +360,12 @@ export function addRecord(state, rec) {
   if (rec.enemyJungler) inc(c.vs, rec.enemyJungler, rec.win)
   for (const ally of rec.allies ?? []) inc(c.with, ally, rec.win)
   for (const enemy of rec.enemies ?? []) inc(c.against, enemy, rec.win)
-  for (const k of [...BENCH_KEYS, ...MODE_BENCH_KEYS]) {
+  for (const k of BENCH_KEYS) {
     const v = rec.bench?.[k]
     if (typeof v !== 'number' || !Number.isFinite(v)) continue
     const cell = (c.bench[k] ??= [0, 0])
     cell[0] += 1
     cell[1] += v
-  }
-  // Augments (ARAM Mayhem) et usage réel des runes et augments dans les modes.
-  const augs = [...new Set(rec.augments ?? [])].map(String)
-  for (const id of augs) inc(c.aug, id, rec.win)
-  if (augs.length) {
-    // Tous champions confondus : objets achetés avec chaque augment, et augments pris ensemble.
-    state.augItem ??= {}
-    state.augPair ??= {}
-    for (const a of augs) {
-      const row = (state.augItem[a] ??= {})
-      for (const id of rec.items ?? []) inc(row, String(id), rec.win)
-    }
-    const sorted = [...augs].sort()
-    for (let i = 0; i < sorted.length; i++)
-      for (let j = i + 1; j < sorted.length; j++)
-        inc(state.augPair, `${sorted[i]}|${sorted[j]}`, rec.win)
-  }
-  if (rec.mode) {
-    const f = (state.feat ??= { n: 0, runes: 0, aug: 0 })
-    f.n++
-    if (rec.runeSig) f.runes++
-    if (rec.augments?.length) f.aug++
   }
   const contexts = contextsOf(state, rec.enemy, rec.ally)
   const items = rec.items ?? []
@@ -752,7 +723,7 @@ export function selectBuild(
   champ,
   c,
   dd,
-  { minGames = 40, priors = DEFAULT_PRIORS, pooled, nextPooled, allowNoRunes = false } = {}
+  { minGames = 40, priors = DEFAULT_PRIORS, pooled, nextPooled } = {}
 ) {
   if (!c || c.g < minGames) return null
   const prior = c.w / c.g
@@ -770,9 +741,8 @@ export function selectBuild(
     filter: (s) => validSig(s) && keystoneOf(s) === keystone,
     k: P.runes
   })
-  // Modes sans runes (ARAM Mayhem) : build publié sans page (runes: null).
   const runes = sig ? runesFromSig(sig, dd) : null
-  if (!runes && !allowNoRunes) return null
+  if (!runes) return null
 
   // Cœur : choix conditionnel (1er objet, puis 2e sachant le 1er, puis 3e).
   const c1 = bestOption(c.c1, { k: P.c1, slope: itemSlope })
@@ -1148,7 +1118,7 @@ export function buildChoices(c, dd, priors = DEFAULT_PRIORS) {
  * parties : chacune avec son cœur, ses runes, ses options et son taux de victoire par contexte.
  * Rien si une seule famille ressort.
  */
-export function buildVariants(champ, c, dd, { minGames = 40, priors, allowNoRunes = false } = {}) {
+export function buildVariants(champ, c, dd, { minGames = 40, priors } = {}) {
   const variants = []
   // Famille face à l'adversaire direct (1er objet), et clé de voûte des pages de la famille.
   const opp = oppEffects(c, priors?.choiceVs ?? DEFAULT_PRIORS.choiceVs)
@@ -1156,7 +1126,7 @@ export function buildVariants(champ, c, dd, { minGames = 40, priors, allowNoRune
   for (const [first, f] of fams) {
     if (f.g < Math.max(30, minGames * 0.6) || f.g / c.g < 0.12) continue
     const pseudo = { ...f, c1: { [first]: [f.g, f.w] }, ctxItems: {}, sl: {} }
-    const b = selectBuild(champ, pseudo, dd, { minGames: 0, priors, allowNoRunes })
+    const b = selectBuild(champ, pseudo, dd, { minGames: 0, priors })
     if (!b) continue
     const contexts = {}
     for (const [ctx, [g, w]] of Object.entries(f.ctxBase ?? {}))
@@ -1309,179 +1279,15 @@ export function backtestSummary(bt) {
  * les champions qui n'ont pas encore assez de parties (ils gardent leur numéro de patch, ce qui
  * permet à l'app de prendre les runes recommandées par Riot pour eux).
  */
-/**
- * ARAM Mayhem : effet de chaque augment. Effet regroupé (tous champions) : écart du taux de victoire
- * des joueurs qui l'ont pris à celui de leur champion, lissé avec une force mesurée ; puis, pour
- * chaque champion, écart propre lissé vers l'effet regroupé (force mesurée sur les écarts
- * champion × augment). Biais connu : un augment se choisit parmi trois de même rareté, et pas au
- * hasard ; l'écart dit ce que rapporte le choix d'un joueur, ce qui est la question posée.
- */
-export function augmentStats(state, { minGames = 30, champMinGames = 10, max = 60 } = {}) {
-  const binVar = (p, n) => (p * (1 - p)) / n
-  const acc = {}
-  const champs = Object.entries(state.champs ?? {}).filter(([, c]) => c.g >= 50)
-  for (const [, c] of champs) {
-    const b = c.w / c.g
-    for (const [id, [g, w]] of Object.entries(c.aug ?? {})) {
-      const a = (acc[id] ??= [0, 0, 0, 0])
-      a[0] += g
-      a[1] += g * (w / g - b)
-      a[2] += g * b * (1 - b) * Math.max(0, 1 - g / c.g)
-      a[3] += w
-    }
-  }
-  const rows = Object.entries(acc).filter(([, [n]]) => n >= minGames)
-  const kPool = momPrior(
-    rows.map(([, [n, sd, sv]]) => [n, sd / n, sv / (n * n)]),
-    { fallback: 3000, minCells: 20, minGames: 5000 }
-  ).k
-  const pooled = {}
-  for (const [id, [n, sd, , w]] of rows)
-    pooled[id] = { games: Math.round(n), winRate: round3(w / n), lift: posterior(n, sd / n, kPool) }
-  const cells = []
-  for (const [, c] of champs) {
-    const b = c.w / c.g
-    for (const [id, [g, w]] of Object.entries(c.aug ?? {}))
-      if (g >= champMinGames && pooled[id])
-        cells.push([g, w / g - b - pooled[id].lift, binVar(b, g) * Math.max(0, 1 - g / c.g)])
-  }
-  const kChamp = momPrior(cells, { fallback: 2000, minCells: 40, minGames: 5000 }).k
-  const perChamp = {}
-  for (const [champ, c] of champs) {
-    const b = c.w / c.g
-    const list = Object.entries(c.aug ?? {})
-      .filter(([id, [g]]) => g >= champMinGames && pooled[id])
-      .sort((x, y) => y[1][0] - x[1][0])
-      .slice(0, max)
-      .map(([id, [g, w]]) => {
-        const lift = posterior(g, w / g - b, kChamp, pooled[id].lift)
-        return { id: Number(id), games: Math.round(g), winRate: round3(b + lift), lift: round3(lift) }
-      })
-      .sort((x, y) => y.lift - x.lift)
-    if (list.length) perChamp[champ] = list
-  }
-  for (const p of Object.values(pooled)) p.lift = round3(p.lift)
-  return { pooled, perChamp, k: { pool: kPool, champ: kChamp } }
-}
-
-/**
- * ARAM Mayhem : objets qui vont avec chaque augment, tous champions confondus.
- * - part : à quel point les joueurs qui ont pris l'augment achètent l'objet plus souvent que les
- *   autres joueurs des mêmes champions (part attendue = part de l'objet chez ces champions) ;
- * - écart : taux de victoire avec l'augment et l'objet, comparé à l'augment seul, une fois retiré
- *   l'écart habituel de l'objet (acheté plus souvent quand on gagne), lissé (force mesurée).
- * Renvoie { augment: [{ id, games, uplift, lift }] } (les plus liés d'abord).
- */
-export function augmentItemStats(state, dd, { minGames = 20, minUplift = 0.05, max = 8 } = {}) {
-  const champs = Object.values(state.champs ?? {}).filter((c) => c.g >= 30)
-  let N = 0
-  let W = 0
-  for (const c of champs) {
-    N += c.g
-    W += c.w
-  }
-  if (!N) return {}
-  const base = W / N
-  const itemRate = (id) => {
-    const cell = state.itemAll?.[id]
-    return cell && cell[0] >= 50 ? cell[1] / cell[0] : null
-  }
-  const rows = []
-  for (const [a, items] of Object.entries(state.augItem ?? {})) {
-    // Joueurs ayant pris l'augment, par champion, et part attendue de chaque objet chez eux.
-    let n = 0
-    let w = 0
-    const expected = {}
-    for (const c of champs) {
-      const cell = c.aug?.[a]
-      if (!cell) continue
-      n += cell[0]
-      w += cell[1]
-      const all = c.ctxItems?.all ?? {}
-      for (const [id, [g]] of Object.entries(all)) expected[id] = (expected[id] ?? 0) + cell[0] * (g / c.g)
-    }
-    if (n < 50) continue
-    const rateA = w / n
-    for (const [id, [g, wins]] of Object.entries(items)) {
-      if (g < minGames || !dd.items.get(Number(id))?.isLegendary) continue
-      const ir = itemRate(id)
-      if (ir === null) continue
-      const dev = wins / g - rateA - (ir - base)
-      rows.push({ a, id, g, n, uplift: g / n - (expected[id] ?? 0) / n, dev, v: (rateA * (1 - rateA)) / g })
-    }
-  }
-  const k = momPrior(
-    rows.map((r) => [r.g, r.dev, r.v]),
-    { fallback: 3000, minCells: 40, minGames: 5000 }
-  ).k
-  const out = {}
-  for (const r of rows) {
-    if (r.uplift < minUplift) continue
-    ;(out[r.a] ??= []).push({
-      id: Number(r.id),
-      games: Math.round(r.g),
-      uplift: round3(r.uplift),
-      lift: round3(posterior(r.g, r.dev, k))
-    })
-  }
-  for (const a of Object.keys(out)) out[a] = out[a].sort((x, y) => y.uplift - x.uplift).slice(0, max)
-  return out
-}
-
-/**
- * ARAM Mayhem : augments pris ensemble. Écart du taux de victoire des joueurs qui ont pris les deux,
- * une fois retirés l'effet de chacun (regroupé) et le niveau du mode, lissé (force mesurée).
- * Renvoie { 'a|b': [parties, écart] }, seulement les écarts d'au moins 0,4 point.
- */
-export function augmentPairStats(state, pooled, { minGames = 30 } = {}) {
-  let N = 0
-  let W = 0
-  for (const c of Object.values(state.champs ?? {})) {
-    N += c.g
-    W += c.w
-  }
-  if (!N) return {}
-  const base = W / N
-  const cells = []
-  for (const [key, [g, w]] of Object.entries(state.augPair ?? {})) {
-    if (g < minGames) continue
-    const [a, b] = key.split('|')
-    if (!pooled[a] || !pooled[b]) continue
-    const dev = w / g - base - pooled[a].lift - pooled[b].lift
-    cells.push([key, g, dev, (base * (1 - base)) / g])
-  }
-  const k = momPrior(
-    cells.map(([, g, dev, v]) => [g, dev, v]),
-    { fallback: 5000, minCells: 40, minGames: 5000 }
-  ).k
-  const out = {}
-  for (const [key, g, dev] of cells) {
-    const lift = posterior(g, dev, k)
-    if (Math.abs(lift) >= 0.004) out[key] = [Math.round(g), round3(lift)]
-  }
-  return out
-}
-
-/** Données Data Dragon vues depuis la carte d'un mode : objets finaux de cette carte. */
-function mapView(dd, mapId) {
-  const items = new Map()
-  for (const [id, it] of dd.items) items.set(id, { ...it, isLegendary: legendaryOn(it, mapId) })
-  return { ...dd, items }
-}
-
-export function buildMeta(state, dd0, previousMeta, options = {}) {
+export function buildMeta(state, dd, previousMeta, options = {}) {
   const builds = []
-  // Mode (ARAM…) : objets finaux de sa carte, repères propres, augments.
-  const mode = options.mode && MODES[options.mode] ? options.mode : null
-  const dd = mode ? mapView(dd0, MODES[mode].map) : dd0
   // Force de lissage de chaque famille de statistiques, mesurée sur les parties du patch, et
   // effets d'objets regroupés entre champions.
   // (options.evidence : mesure regroupée de tous les postes, voir poolEvidence.)
   const priors = measurePriors(state, options.evidence ?? null)
   const pooled = pooledItemLifts(state)
   const nextPooled = pooledNext(state)
-  // (modes : un build peut se passer de runes, désactivées en ARAM Mayhem.)
-  const opts = { ...options, priors, pooled, nextPooled, allowNoRunes: !!mode }
+  const opts = { ...options, priors, pooled, nextPooled }
   for (const [champ, c] of Object.entries(state.champs)) {
     const b = selectBuild(champ, c, dd, opts)
     if (!b) continue
@@ -1507,47 +1313,8 @@ export function buildMeta(state, dd0, previousMeta, options = {}) {
   // Équilibre de l'équipe (dégâts, ligne de front), mesuré avec les profils des champions
   // (options.profiles : ceux du poste principal, les autres postes n'en tiennent pas).
   const fit = measureFit(state, options.profiles ?? published)
-  // Modes : augments (ARAM Mayhem) et usage réel des runes et augments dans les parties.
-  const extra = {}
-  if (mode) {
-    const f = state.feat
-    if (f?.n >= 50) extra.features = { runes: f.runes / f.n >= 0.5, augments: f.aug / f.n >= 0.3 }
-    if (MODES[mode].augments || (f?.n >= 50 && f.aug / f.n >= 0.3)) {
-      const aug = augmentStats(state)
-      const allowed = dd0.augmentModes?.[MODES[mode].gameMode]
-      const info = {}
-      for (const [id, a] of dd0.augments ?? []) {
-        const stat = aug.pooled[id]
-        if (!stat && !(allowed?.has(id))) continue
-        info[id] = { name: a.name, nameFr: a.nameFr, rarity: a.rarity, icon: a.icon, ...(stat ?? {}) }
-      }
-      if (Object.keys(info).length) extra.augmentInfo = info
-      for (const b of builds) {
-        const list = aug.perChamp[b.id]
-        if (list) b.augments = list.filter((x) => info[x.id])
-      }
-      extra.augmentPriors = aug.k
-      // Objets qui vont avec chaque augment, et augments qui vont ensemble.
-      const items = augmentItemStats(state, dd)
-      const named = {}
-      for (const [a, list] of Object.entries(items)) {
-        if (!info[a]) continue
-        const rows = list
-          .map(({ id, ...r }) => ({ item: dd.items.get(id)?.name, ...r }))
-          .filter((r) => r.item)
-        if (rows.length) named[a] = rows
-      }
-      if (Object.keys(named).length) extra.augmentItems = named
-      const pairs = augmentPairStats(state, aug.pooled)
-      const knownPairs = Object.fromEntries(
-        Object.entries(pairs).filter(([key]) => key.split('|').every((x) => info[x]))
-      )
-      if (Object.keys(knownPairs).length) extra.augmentPairs = knownPairs
-    }
-  }
   return {
     version: 2,
-    ...(mode ? { mode } : {}),
     patch: dd.patch,
     generatedAt: new Date().toISOString(),
     sampleGames,
@@ -1580,13 +1347,8 @@ export function buildMeta(state, dd0, previousMeta, options = {}) {
       (previousMeta?.tuning?.v === TUNING_VERSION ? previousMeta.tuning : null),
     // Début de patch : on garde les repères précédents tant qu'il n'y a pas assez de parties.
     benchmarks: (() => {
-      const b = buildBenchmarks(
-        state,
-        30,
-        mode ? [...BENCH_KEYS, ...MODE_BENCH_KEYS] : BENCH_KEYS
-      )
+      const b = buildBenchmarks(state, 30, BENCH_KEYS)
       return b._all ? b : (previousMeta?.benchmarks ?? b)
-    })(),
-    ...extra
+    })()
   }
 }

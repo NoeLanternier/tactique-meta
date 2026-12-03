@@ -49,6 +49,8 @@ jobs:
             git reset -q -- state
             # Compteurs enregistrés compressés sur data (voir « Sauvegarde de l'état »).
             find state -name '*.json.gz' -exec gunzip -f {} +
+            # ARAM et modes : plus collectés depuis le 3 décembre 2026 (classé seulement).
+            rm -rf state/modes
             echo "État repris de la branche data."
           else
             echo "Pas encore de branche data : état de main."
@@ -59,6 +61,15 @@ jobs:
             git reset -q -- 'meta*.json'
             echo "Métas reprises de la branche meta."
           fi
+          # Seulement les métas du classé (meta.json, meta-gold.json, meta-top.json…) : celles de
+          # l'ARAM, des modes et des augments ne sont plus publiées.
+          for f in meta*.json; do
+            [ -e "$f" ] || continue
+            if ! echo "$f" | grep -Eq '^meta(-gold)?(-(top|mid|bot|support))?\.json$'; then
+              rm -f "$f"
+              echo "Méta retirée : $f"
+            fi
+          done
 
       - uses: actions/setup-node@v5
         with:
@@ -73,8 +84,8 @@ jobs:
           GOLD_REGIONS: ${{ vars.GOLD_REGIONS == 'none' && ' ' || vars.GOLD_REGIONS || 'euw1,na1' }}
           # Variable ROLES : postes collectés (tous par défaut).
           ROLES: ${{ vars.ROLES || 'top,jungle,mid,bot,support' }}
-          # Cinq postes, deux niveaux et l'ARAM en mémoire (environ 2 Go en milieu de patch) : on
-          # laisse de la marge à Node (machines GitHub de 16 Go).
+          # Cinq postes et deux niveaux en mémoire : on laisse de la marge à Node (machines GitHub
+          # de 16 Go).
           NODE_OPTIONS: --max-old-space-size=8192
         run: node src/run.mjs
 
@@ -103,7 +114,7 @@ jobs:
           cp -r state "$tmp/"
           cd "$tmp"
           # Compressés (8 à 9 fois plus petits) : GitHub refuse tout fichier de plus de 100 Mo, et
-          # l'état ARAM d'un patch l'atteint en trois jours.
+          # l'état d'un poste peut l'atteindre en fin de patch.
           find state -name '*.json' -exec gzip -f {} +
           git init -q -b data
           git add -A
