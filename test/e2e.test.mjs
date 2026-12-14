@@ -69,6 +69,12 @@ test('collecte complète : Master+ et Or à Émeraude, puis réglage le lendemai
   const day2 = JSON.parse(readFileSync(join(out, 'meta.json'), 'utf-8'))
   assert.ok(day2.backtest.next.decisions > 0, JSON.stringify(day2.backtest))
   assert.equal(day2.backtest.next.gammas.length, 5)
+  // Variantes du conseil jugées sur les mêmes achats, et conseil de l'app publié dans chaque méta.
+  assert.equal(day2.backtest.next.variants.ref, 'complet')
+  assert.ok(day2.backtest.next.variants.vs.brut.decisions > 0, JSON.stringify(day2.backtest.next.variants))
+  assert.equal(day2.advice.variant, 'complet')
+  assert.equal(JSON.parse(readFileSync(join(out, 'meta-gold-top.json'), 'utf-8')).advice.variant, 'complet')
+  assert.match(second.stdout, /Conseil de l'app : complet/)
   // Les parties déjà vues ne sont pas recomptées.
   const third = run({ MOCK_DAY: '2' })
   assert.match(third.stdout, /\[Master\+\] terminé : 0 nouvelles parties/)

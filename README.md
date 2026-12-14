@@ -263,6 +263,27 @@ Mesure sur les vraies parties avant ce modèle (backtest publié par les six mé
 des trois objets les plus construits selon le contexte ne gagnait pas plus que les autres achats
 (de −0,5 à +0,8 point selon la méta), d'où ce modèle.
 
+### Variantes du conseil (depuis le 14 décembre 2026)
+
+Le conseil de l'app ajoute trois pièces à l'objet suivant mesuré : un seuil (100 achats de l'objet par
+ce champion à ce stade), les objets face aux adversaires précis et la défense mesurée face à une
+menace. Chaque achat jugé l'est aussi avec quatre variantes : « brut » (objet suivant mesuré seul, le
+conseil d'avant le 1er décembre), « sansSeuil », « sansContres » et « sansDefense ». Pour chacune,
+`backtest.next.variants.vs` publie son gain et l'écart avec le conseil de l'app (`diff`) sur les
+mêmes achats, avec une erreur type appariée, bien plus précise que deux gains comparés séparément.
+
+Après chaque collecte, les écarts des 10 métas sont regroupés (`advice.tests`). Une variante ne
+remplace le conseil de l'app (`meta.advice`, publié dans chaque méta et lu par l'app) que si elle
+gagne nettement plus (écart moins deux erreurs types au-dessus de 0) sur au moins 300 000 achats ;
+sinon le conseil est gardé, y compris au changement de patch. Les comparaisons se font toujours
+face à la version en cours : si elle change, elles repartent de zéro, et `since` aussi.
+
+Pourquoi : au début du patch 16.24, le gain du conseil était d'environ 0,6 point sous celui du
+16.23 au même âge du patch (+1,6 contre +2,2 au 5e jour), alors qu'en fin de 16.23, à moment égal,
+la mise à jour « règles » n'avait rien coûté. Les variantes disent si une pièce en est la cause ou si
+c'est le patch. (Le gain d'un patch est plus haut ses premiers jours puis redescend : on le compare
+au même âge, jamais au cumul d'un autre patch.)
+
 ## Choix de début de partie
 
 Runes, bottes, départ, ordre des compétences, familier, moment des bottes et sorts d'invocateur :

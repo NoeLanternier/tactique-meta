@@ -194,6 +194,31 @@ export const NEXT_ADVICE = 2
 /** Effet maximal des objets face aux adversaires précis dans le conseil (comme l'app). */
 const COUNTER_CAP = 0.024
 
+/**
+ * Pièces du conseil d'objet suivant, testées une à une sur les mêmes achats (backtest.next.variants,
+ * depuis le 14 décembre 2026) : seuil d'achats pour qu'un objet soit conseillé, objets face aux
+ * adversaires précis, défense mesurée face à une menace. « complet » est le conseil de l'app depuis
+ * le 1er décembre 2026 ; « brut », celui d'avant (objet suivant mesuré seul).
+ */
+export const ADVICE_VARIANTS = {
+  complet: { minItem: NEXT_ITEM_MIN, counters: true, defense: true },
+  brut: { minItem: 0, counters: false, defense: false },
+  sansSeuil: { minItem: 0, counters: true, defense: true },
+  sansContres: { minItem: NEXT_ITEM_MIN, counters: false, defense: true },
+  sansDefense: { minItem: NEXT_ITEM_MIN, counters: true, defense: false }
+}
+/** Conseil utilisé par l'app d'après la méta (meta.advice), « complet » par défaut. */
+export function adviceOf(meta) {
+  const name = meta?.advice?.variant
+  return ADVICE_VARIANTS[name] ? name : 'complet'
+}
+/**
+ * Une variante ne remplace le conseil de l'app que si elle gagne nettement plus sur les mêmes
+ * achats, toutes métas regroupées (écart moins deux erreurs types au-dessus de 0), sur assez
+ * d'achats jugés.
+ */
+export const MIN_VARIANT_DECISIONS = 300000
+
 const byNameCache = new WeakMap()
 function itemByName(dd, name) {
   let m = byNameCache.get(dd)
@@ -212,15 +237,15 @@ const proven = (g) => !!g && g.followed >= 100 && g.other >= 100 && g.gain - 2 *
  * gain mesuré de la défense adaptée face à une menace (là où il est nettement positif). Le conseil
  * jugé par le backtest est ainsi celui que l'app donne.
  */
-export function adviceExtra(meta, rec, k, contexts, dd) {
-  const table = meta?.itemCounters
+export function adviceExtra(meta, rec, k, contexts, dd, use = { counters: true, defense: true }) {
+  const table = use.counters ? meta?.itemCounters : null
   const weight = meta?.tuning?.weights?.counter ?? 1
   const foes = [...(rec.enemies ?? []), rec.enemyJungler, ...(rec.itemTags?.[k] ?? rec.foeTags ?? [])].filter(Boolean)
   const fed = fedOf(rec, k)
   const behind = rec.itemState?.[k] === 'b'
   const heal = contexts.includes('heal')
   const d = meta?.defense ?? {}
-  const gain = (kind) => (proven(d[kind]) ? d[kind].gain : 0)
+  const gain = (kind) => (use.defense && proven(d[kind]) ? d[kind].gain : 0)
   return (item) => {
     let counter = 0
     const row = table?.[item]
@@ -569,18 +594,41 @@ export function evaluateNext(meta, contexts, rec, bt, dd, oldRecommend) {
     bt.rk ??= {}
     const byRank = (bt.rk[k] ??= GAMMAS.map(() => ({ f: [0, 0], o: [0, 0] })))
     // Conseil comme l'app : objets assez achetés par ce champion, objets face aux adversaires et
-    // défense mesurée compris (le calcul de calibration, lui, reste sur l'écart mesuré seul).
-    const extra = adviceExtra(meta, rec, k, contexts, dd)
-    const eligible = ranked
-      .filter((y) => y.games >= NEXT_ITEM_MIN)
-      .map((y) => ({ ...y, extra: extra(y.item) }))
-    if (!eligible.length) eligible.push({ ...ranked[0], extra: 0 })
-    if (bt.since?.v !== NEXT_ADVICE)
+    // défense mesurée compris, selon la configuration que l'app utilise (meta.advice) ; le calcul
+    // de calibration, lui, reste sur l'écart mesuré seul.
+    const current = adviceOf(meta)
+    const eligibleFor = (cfg) => {
+      const extra = adviceExtra(meta, rec, k, contexts, dd, cfg)
+      const list = ranked
+        .filter((y) => y.games >= cfg.minItem)
+        .map((y) => ({ ...y, extra: extra(y.item) }))
+      if (!list.length) list.push({ ...ranked[0], extra: 0 })
+      return list
+    }
+    const eligible = eligibleFor(ADVICE_VARIANTS[current])
+    if (bt.since?.v !== NEXT_ADVICE || (bt.since.advice ?? 'complet') !== current)
       bt.since = {
         v: NEXT_ADVICE,
+        advice: current,
         start: new Date().toISOString().slice(0, 10),
         g: GAMMAS.map(() => ({ f: [0, 0], o: [0, 0] }))
       }
+    // Variantes, au poids de popularité de l'app, comparées au conseil de l'app sur cet achat.
+    const gamma = meta?.nextModel?.gamma ?? DEFAULT_MODEL.gamma
+    const pick = (list) => {
+      let best = list[0]
+      for (const y of list)
+        if (y.lift + y.extra + gamma * y.share > best.lift + best.extra + gamma * best.share)
+          best = y
+      return best.item
+    }
+    if (bt.vx?.ref !== current) bt.vx = { ref: current, v: {} }
+    const ref = pick(eligible) === actual ? 1 : 0
+    for (const [name, cfg] of Object.entries(ADVICE_VARIANTS)) {
+      if (name === current) continue
+      const a = pick(eligibleFor(cfg)) === actual ? 1 : 0
+      addPaired((bt.vx.v[name] ??= [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]), a, ref, ex)
+    }
     GAMMAS.forEach((gamma, i) => {
       let best = eligible[0]
       for (const y of eligible)
@@ -699,6 +747,95 @@ export function swapSummary(bt) {
 }
 
 /** Gain mesuré : victoires en plus des achats conformes moins celles des autres, et son erreur. */
+/** Cellule (suivi par la variante a, suivi par le conseil de l'app b) : [achats, Σ, Σ²]. */
+function addPaired(cells, a, b, ex) {
+  const c = cells[a * 2 + b]
+  c[0] += 1
+  c[1] = Math.round((c[1] + ex) * 1e4) / 1e4
+  c[2] = Math.round((c[2] + ex * ex) * 1e4) / 1e4
+}
+
+/**
+ * Variante comparée au conseil de l'app sur les mêmes achats : gain de chacun (victoires en plus
+ * des achats conformes moins celles des autres) et écart des deux, avec son erreur type appariée
+ * (les deux gains viennent des mêmes parties : leur écart est bien plus précis que chacun).
+ */
+export function pairedGap(cells) {
+  const [c00, c01, c10, c11] = cells
+  const nFv = c10[0] + c11[0]
+  const nOv = c00[0] + c01[0]
+  const nFr = c01[0] + c11[0]
+  const nOr = c00[0] + c10[0]
+  if (!(nFv > 0 && nOv > 0 && nFr > 0 && nOr > 0)) return null
+  const mFv = (c10[1] + c11[1]) / nFv
+  const mOv = (c00[1] + c01[1]) / nOv
+  const mFr = (c01[1] + c11[1]) / nFr
+  const mOr = (c00[1] + c10[1]) / nOr
+  const gain = mFv - mOv
+  const ref = mFr - mOr
+  // Variance de l'écart par linéarisation : chaque achat compte selon sa cellule (a, b).
+  let v = 0
+  for (const [a, b, c] of [
+    [0, 0, c00],
+    [0, 1, c01],
+    [1, 0, c10],
+    [1, 1, c11]
+  ]) {
+    const al = (a ? 1 / nFv : -1 / nOv) - (b ? 1 / nFr : -1 / nOr)
+    const be = (a ? -mFv / nFv : mOv / nOv) - (b ? -mFr / nFr : mOr / nOr)
+    v += al * al * c[2] + 2 * al * be * c[1] + be * be * c[0]
+  }
+  return {
+    decisions: c00[0] + c01[0] + c10[0] + c11[0],
+    // Achats où la variante conseille autre chose que l'app.
+    differs: r3((c01[0] + c10[0] + 0) / (c00[0] + c01[0] + c10[0] + c11[0])),
+    gain: r4(gain),
+    ref: r4(ref),
+    diff: r4(gain - ref),
+    se: r4(Math.sqrt(Math.max(0, v)))
+  }
+}
+
+/**
+ * Conseil de l'app pour toutes les métas : regroupe les comparaisons des variantes (pondérées par
+ * leur précision) ; une variante remplace le conseil actuel seulement si elle gagne nettement plus
+ * (écart moins deux erreurs types > 0) sur assez d'achats. Sinon, le conseil actuel est gardé (y
+ * compris au changement de patch, quand les comparaisons repartent de zéro).
+ */
+export function chooseAdvice(metas, previous) {
+  const current = ADVICE_VARIANTS[previous?.variant] ? previous.variant : 'complet'
+  const pooled = {}
+  for (const meta of metas) {
+    const vx = meta?.backtest?.next?.variants
+    if (!vx || (vx.ref ?? 'complet') !== current) continue
+    for (const [name, g] of Object.entries(vx.vs ?? {})) {
+      if (!g || !(g.se > 0)) continue
+      const p = (pooled[name] ??= { w: 0, wd: 0, decisions: 0 })
+      const w = 1 / (g.se * g.se)
+      p.w += w
+      p.wd += w * g.diff
+      p.decisions += g.decisions
+    }
+  }
+  const tests = {}
+  let best = null
+  for (const [name, p] of Object.entries(pooled)) {
+    const diff = p.wd / p.w
+    const se = Math.sqrt(1 / p.w)
+    tests[name] = { diff: r4(diff), se: r4(se), decisions: p.decisions }
+    if (p.decisions >= MIN_VARIANT_DECISIONS && diff - 2 * se > 0 && (!best || diff > best.diff))
+      best = { name, diff }
+  }
+  const variant = best ? best.name : current
+  return {
+    variant,
+    ...ADVICE_VARIANTS[variant],
+    since:
+      variant === current && previous?.since ? previous.since : new Date().toISOString().slice(0, 10),
+    tests
+  }
+}
+
 export function gainOf({ f, o }) {
   if (!(f[0] > 0) || !(o[0] > 0)) return null
   const gain = f[1] / f[0] - o[1] / o[0]
@@ -776,7 +913,27 @@ export function nextBacktestSummary(bt) {
     old: gainOf(bt.old),
     // Achats jugés depuis la dernière version du conseil, avec le poids retenu.
     ...(best && bt.since && gainOf(bt.since.g[best.i])
-      ? { since: { v: bt.since.v, start: bt.since.start, ...gainOf(bt.since.g[best.i]) } }
+      ? {
+          since: {
+            v: bt.since.v,
+            advice: bt.since.advice ?? 'complet',
+            start: bt.since.start,
+            ...gainOf(bt.since.g[best.i])
+          }
+        }
+      : {}),
+    // Variantes du conseil comparées à celui de l'app (ref), sur les mêmes achats.
+    ...(bt.vx && Object.keys(bt.vx.v ?? {}).length
+      ? {
+          variants: {
+            ref: bt.vx.ref,
+            vs: Object.fromEntries(
+              Object.entries(bt.vx.v)
+                .map(([name, cells]) => [name, pairedGap(cells)])
+                .filter(([, g]) => g)
+            )
+          }
+        }
       : {})
   }
 }

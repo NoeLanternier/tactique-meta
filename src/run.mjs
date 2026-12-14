@@ -30,7 +30,7 @@ import {
   upgradeState
 } from './aggregate.mjs'
 import { addDraftProof, evaluateRecord } from './backtest.mjs'
-import { purchaseContexts, threatContexts } from './nextItems.mjs'
+import { chooseAdvice, purchaseContexts, threatContexts } from './nextItems.mjs'
 import { poolEvidence } from './priors.mjs'
 import { addTuning, tuningFeatures } from './tuning.mjs'
 import { emptyQuality, qualityIssues, recordQuality } from './quality.mjs'
@@ -357,6 +357,8 @@ async function main() {
   // Mesure regroupée des lissages sur tous les postes et niveaux : celle de chaque poste, souvent
   // imprécise, en est rapprochée (voir momPrior).
   const evidence = poolEvidence(runs.flatMap((run) => [...run.roles.values()].map((s) => s.state)))
+  // Métas écrites après le choix du conseil de l'app, qui regroupe toutes les métas (voir plus bas).
+  const built = []
 
   for (const { bracket, roles, main, processed, counters, quality } of runs) {
     main.processed = [...processed]
@@ -387,8 +389,7 @@ async function main() {
       meta.contexts = CONTEXT_KIND
       if (slot.role === mainRole) profiles = meta.profiles
       else if (profiles) meta.profiles = profiles
-      // Sans mise en page : environ 65 % plus léger à télécharger pour l'app.
-      writeFileSync(slot.metaFile, JSON.stringify(meta) + '\n')
+      built.push({ slot, meta })
 
       const L = `[${slot.label}]`
       const mb = (json.length / 1e6).toFixed(1)
@@ -405,6 +406,21 @@ async function main() {
       if (meta.tuning) log(`${L} réglage du moteur : ${JSON.stringify(meta.tuning)}`)
       else log(`${L} réglage du moteur : ${Math.round(state.tuning.n)} parties (il en faut 2000)`)
     }
+  }
+  // Conseil d'objet suivant de l'app (meta.advice) : variante qui gagne nettement plus sur les mêmes
+  // achats, toutes métas regroupées ; sinon celui d'avant (voir nextItems.mjs chooseAdvice).
+  const previousAdvice = built.map((b) => b.slot.previous?.advice).find(Boolean) ?? null
+  const advice = chooseAdvice(
+    built.map((b) => b.meta),
+    previousAdvice
+  )
+  log(
+    `Conseil de l'app : ${advice.variant}${previousAdvice && previousAdvice.variant !== advice.variant ? ` (avant : ${previousAdvice.variant})` : ''} ; variantes face à lui : ${JSON.stringify(advice.tests)}`
+  )
+  for (const { slot, meta } of built) {
+    meta.advice = advice
+    // Sans mise en page : environ 65 % plus léger à télécharger pour l'app.
+    writeFileSync(slot.metaFile, JSON.stringify(meta) + '\n')
   }
   log(`Requêtes : ${riot.stats.requests}, limites atteintes : ${riot.stats.rateLimited}.`)
   log(`[Mémoire] au plus fort : ${gb(memory.peak)} Go (dont ${gb(memory.heapPeak)} Go d'objets).`)
