@@ -64,6 +64,16 @@ soigne et encaisse davantage : les valeurs observées liaient le contexte à l'i
 8. Repère les **familles de build** de chaque champion (même premier objet, au moins 12 % des
    parties) avec leur cœur, leurs runes et leur taux de victoire par contexte adverse : l'app
    choisit la famille adaptée à la partie, puis suit celle qui a été commencée.
+   **Formes (Kayn).** Le build de Kayn dépend de sa forme : Rhaast (forme rouge, que remplissent
+   les dégâts aux champions de mêlée) ou Assassin de l'ombre (forme bleue, dégâts aux champions à
+   distance). Riot enregistre la forme prise dans chaque partie (`championTransform`, seul Kayn s'en
+   sert). Pour lui, les variantes sont **une par forme** (`variants[].form` : `slayer` ou
+   `assassin`, build calculé sur les seules parties de cette forme) au lieu des familles d'objets :
+   son premier objet, souvent acheté avant la transformation, ne dit pas quelle forme suivra. Les
+   parties terminées avant la transformation ne comptent pour aucune forme. `forms.byRanged` donne,
+   selon le nombre d'adversaires à distance (0 à 5), les parties et le taux de victoire de chaque
+   forme : l'app en tire la forme probable dès la sélection. Tant qu'une des deux formes n'a pas
+   assez de parties (début de patch), les familles d'objets restent publiées.
 9. Mesure, tous champions du poste confondus, chaque objet **face à chaque champion adverse et
    face aux objets adverses** (anti-soins, dégâts en % des PV, boucliers, stase / anti-sorts,
    pénétration, armure, RM, vol de vie, critiques), en retirant l'effet que cet adversaire a sur tout le

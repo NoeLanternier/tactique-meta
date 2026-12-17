@@ -269,7 +269,8 @@ export function tuningFeatures(meta, rec, contexts, dd) {
   const variants = build.variants ?? []
   if (variants.length >= 2 && rec.core?.length) {
     const first = itemName(rec.core[0])
-    family = variants.find((v) => v.key === first) ?? null
+    // (formes de Kayn : la variante de la forme prise dans la partie.)
+    family = variants.find((v) => (v.form ? v.form === rec.form : v.key === first)) ?? null
     if (family) {
       const base = smooth(family.games, family.winRate, prior, P.fam)
       f.famBase = base - prior

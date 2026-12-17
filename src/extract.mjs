@@ -8,6 +8,27 @@ const TRINKETS = new Set([3340, 3363, 3364, 3330])
 const MIN_DURATION = 15 * 60 // en dessous : remake / abandon précoce, peu représentatif
 const SKILLS = ['', 'Q', 'W', 'E', 'R']
 
+/**
+ * Formes de champion enregistrées par Riot dans chaque partie (championTransform) : à ce jour,
+ * seul Kayn. 1 : Rhaast (forme rouge, que remplissent les dégâts aux champions de mêlée) ;
+ * 2 : Assassin de l'ombre (forme bleue, dégâts aux champions à distance) ; 0 : pas de
+ * transformation avant la fin de la partie. Chaque forme a son build.
+ */
+export const FORMS = { Kayn: { 1: 'slayer', 2: 'assassin' } }
+
+/** Forme prise par le joueur dans la partie (null : champion sans forme, ou pas transformé). */
+export function formOf(champ, p) {
+  const forms = FORMS[champ]
+  return forms ? (forms[Number(p?.championTransform)] ?? null) : null
+}
+
+/** Nombre d'adversaires à distance (portée d'attaque d'au moins 325, Data Dragon). */
+export function rangedCount(foes, dd) {
+  let n = 0
+  for (const c of foes) if ((dd?.champRange?.get(c) ?? 0) >= 325) n++
+  return n
+}
+
 /** Contrôle rapide avant de télécharger la timeline (qui coûte une requête de plus). */
 export function precheck(match, patch) {
   const info = match?.info
@@ -522,6 +543,10 @@ export function extractPlayers(match, timeline, dd, roles = ROLES) {
     records.push({
       role,
       champ,
+      // Forme (Kayn) et nombre d'adversaires à distance, qui décide surtout de la forme.
+      ...(FORMS[champ]
+        ? { form: formOf(champ, p), rangedFoes: rangedCount(foes.map(champOf), dd) }
+        : {}),
       bench: benchOf(info, p, timeline, myEvents, dd),
       win: Boolean(p.win),
       runeSig,

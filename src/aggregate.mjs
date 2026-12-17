@@ -257,6 +257,17 @@ function familyState(c, firstItem) {
   return f
 }
 
+/**
+ * Compteurs d'une forme de champion (Kayn : 'slayer' Rhaast, 'assassin' Assassin de l'ombre) :
+ * comme une famille, avec en plus le premier objet (souvent acheté avant la transformation, il
+ * peut être le même pour les deux formes) et le départ.
+ */
+function formState(c, form) {
+  const f = ((c.forms ??= {})[form] ??= { g: 0, w: 0 })
+  for (const k of [...FAMILY_MAPS, 'c1', 'start']) f[k] ??= {}
+  return f
+}
+
 /** Repères mesurés : somme et nombre de valeurs pour chaque indicateur. */
 export const BENCH_KEYS = [
   'cs10',
@@ -482,6 +493,29 @@ export function addRecord(state, rec) {
       inc(f.ctxBase, ctx, rec.win)
       inc((f.ctxRunes[ctx] ??= {}), rec.runeSig, rec.win)
     }
+  }
+
+  // Forme du champion (Kayn) : build complet de chaque forme, et forme prise selon le nombre
+  // d'adversaires à distance (formBy : { 0..5 : { forme : [parties, victoires] } }).
+  if (rec.form) {
+    const f = formState(c, rec.form)
+    f.g++
+    if (rec.win) f.w++
+    inc(f.runes, rec.runeSig, rec.win)
+    if (rec.core.length >= 1) inc(f.c1, String(rec.core[0]), rec.win)
+    if (rec.core.length >= 2) inc(f.c2, rec.core.slice(0, 2).join('>'), rec.win)
+    if (rec.core.length >= 3) inc(f.c3, rec.core.slice(0, 3).join('>'), rec.win)
+    for (const id of rec.later) inc(f.later, String(id), rec.win)
+    inc(f.boots, rec.boots === null ? null : String(rec.boots), rec.win)
+    inc(f.pet, rec.pet === null ? null : String(rec.pet), rec.win)
+    inc(f.start, rec.start ?? null, rec.win)
+    inc(f.skills, rec.skills, rec.win)
+    for (const ctx of [...contexts, ...lane]) {
+      inc(f.ctxBase, ctx, rec.win)
+      inc((f.ctxRunes[ctx] ??= {}), rec.runeSig, rec.win)
+    }
+    if (Number.isInteger(rec.rangedFoes) && rec.rangedFoes >= 0 && rec.rangedFoes <= 5)
+      inc(((c.formBy ??= {})[rec.rangedFoes] ??= {}), rec.form, rec.win)
   }
 
   // Tous junglers confondus : chaque objet face à chaque adversaire et chaque objet adverse.
@@ -1119,6 +1153,10 @@ export function buildChoices(c, dd, priors = DEFAULT_PRIORS) {
  * Rien si une seule famille ressort.
  */
 export function buildVariants(champ, c, dd, { minGames = 40, priors } = {}) {
+  // Champion à formes (Kayn) : une variante par forme, à la place des familles d'objets (le
+  // premier objet, acheté avant la transformation, ne dit pas quelle forme suivra).
+  const forms = formVariants(champ, c, dd, { minGames, priors })
+  if (forms.length) return forms
   const variants = []
   // Famille face à l'adversaire direct (1er objet), et clé de voûte des pages de la famille.
   const opp = oppEffects(c, priors?.choiceVs ?? DEFAULT_PRIORS.choiceVs)
@@ -1160,6 +1198,62 @@ export function buildVariants(champ, c, dd, { minGames = 40, priors } = {}) {
     if (variants.length === 3) break
   }
   return variants.length >= 2 ? variants : []
+}
+
+/**
+ * Builds de chaque forme d'un champion (Kayn) : runes, objets, bottes, compétences et taux de
+ * victoire par contexte, calculés sur les seules parties de cette forme. Rien tant que les deux
+ * formes n'ont pas assez de parties (l'app garde alors les familles d'objets).
+ */
+export function formVariants(champ, c, dd, { minGames = 40, priors } = {}) {
+  const entries = Object.entries(c.forms ?? {})
+    .filter(([, f]) => f.g >= Math.max(30, minGames * 0.6))
+    .sort((a, b) => b[1].g - a[1].g)
+  if (entries.length < 2) return []
+  const total = entries.reduce((s, [, f]) => s + f.g, 0)
+  const out = []
+  for (const [form, f] of entries) {
+    const b = selectBuild(champ, { ...f, ctxItems: {}, sl: {} }, dd, { minGames: 0, priors })
+    if (!b) return []
+    const contexts = {}
+    for (const [ctx, [g, w]] of Object.entries(f.ctxBase ?? {}))
+      if (g >= 10) contexts[ctx] = [Math.round(g), round3(w / g)]
+    const runeChoices = choiceList(f.runes, f.ctxRunes, (sig) => {
+      const r = runesFromSig(sig, dd)
+      return r ? { runes: r } : null
+    })
+    out.push({
+      ...(runeChoices.length >= 2 ? { runeChoices } : {}),
+      form,
+      key: b.core[0],
+      archetype: b.archetype,
+      pet: b.pet,
+      boots: b.boots,
+      core: b.core,
+      options: b.options,
+      skills: b.skills,
+      runes: b.runes,
+      games: Math.round(f.g),
+      winRate: round3(f.w / f.g),
+      share: round3(f.g / total),
+      contexts
+    })
+  }
+  return out
+}
+
+/**
+ * Forme prise selon le nombre d'adversaires à distance (0 à 5) : { byRanged : { n : { forme :
+ * [parties, taux de victoire] } } }. L'app en tire la forme probable dès la sélection.
+ */
+export function formOdds(c) {
+  const byRanged = {}
+  for (const [n, row] of Object.entries(c.formBy ?? {})) {
+    const cells = Object.entries(row).filter(([, [g]]) => g >= 1)
+    if (cells.reduce((s, [, [g]]) => s + g, 0) < 5) continue
+    byRanged[n] = Object.fromEntries(cells.map(([form, [g, w]]) => [form, [Math.round(g), round3(w / g)]]))
+  }
+  return Object.keys(byRanged).length ? { byRanged } : null
 }
 
 /**
@@ -1293,6 +1387,8 @@ export function buildMeta(state, dd, previousMeta, options = {}) {
     if (!b) continue
     const variants = buildVariants(champ, c, dd, opts)
     if (variants.length) b.variants = variants
+    const forms = formOdds(c)
+    if (forms) b.forms = forms
     const choices = buildChoices(c, dd, priors)
     if (Object.keys(choices).length) b.choices = choices
     // Hors jungle : pas de familier.

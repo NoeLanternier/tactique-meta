@@ -48,7 +48,8 @@ export function recommendedVariant(
   counters = null
 ) {
   const variants = build?.variants ?? []
-  if (variants.length < 2) return null
+  // (formes de Kayn : la forme vient surtout des adversaires, pas d'un choix à juger ici.)
+  if (variants.length < 2 || variants.some((v) => v.form)) return null
   const prior = build.winRate ?? 0.5
   const kFam = priors?.fam ?? DEFAULT_PRIORS.fam
   const kCtx = priors?.famCtx ?? DEFAULT_PRIORS.famCtx
