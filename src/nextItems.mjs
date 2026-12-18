@@ -156,6 +156,17 @@ export function fedContexts(profiles, fed) {
 }
 /** Bornes des tranches d'écart d'or entre les équipes (part de l'or adverse). */
 export const LEAD_EDGES = [-0.15, -0.07, -0.025, 0.025, 0.07, 0.15]
+/**
+ * Victoire attendue plus stricte (depuis le 18 décembre 2026) : écart d'or des équipes par
+ * tranches de 2,5 points (de -20 % à +20 %), puis, dans chaque tranche, situation du joueur
+ * lui-même : son or face à son adversaire direct et s'il vient de mourir. Avec les 7 tranches
+ * seules, un objet qu'on s'offre quand tout va bien (l'Ange gardien : +2,5 points pour tous les
+ * champions, trois fois plus que tout autre objet) gardait un avantage qui venait de la situation.
+ */
+export const FINE_EDGES = Array.from({ length: 17 }, (_, i) => Math.round((-0.2 + i * 0.025) * 1000) / 1000)
+export const SELF_EDGES = [-0.3, -0.15, -0.05, 0.05, 0.15, 0.3]
+/** Parties « empruntées » à la tranche plus large quand une case a peu d'achats. */
+const EXPECT_SHRINK = 30
 /** Poids de la popularité essayés par le backtest (1 : la popularité décide presque seule). */
 export const GAMMAS = [0, 0.02, 0.05, 0.15, 1]
 /** Modèle par défaut tant que le backtest n'a pas assez de décisions. */
@@ -175,6 +186,41 @@ export function leadBucket(lead) {
 
 /** Victoire attendue d'un compteur [achats, victoires] (rapprochée de 50 % s'il est petit). */
 const expected = (cell) => ((cell?.[1] ?? 0) + 10) / ((cell?.[0] ?? 0) + 20)
+
+const bucketOf = (x, edges) => {
+  let b = 0
+  while (b < edges.length && x > edges[b]) b++
+  return b
+}
+/** Case de la situation du joueur : tranche de son écart d'or (sinon « ? ») et mort récente. */
+const selfKey = (self, died) =>
+  `${typeof self === 'number' && Number.isFinite(self) ? bucketOf(self, SELF_EDGES) : '?'}${died ? 'd' : ''}`
+const shrinkTo = (cell, prior) =>
+  cell ? (cell[1] + EXPECT_SHRINK * prior) / (cell[0] + EXPECT_SHRINK) : prior
+
+/**
+ * Victoire attendue d'un achat au rang k : courbe des 7 tranches, affinée par la tranche fine de
+ * l'écart d'or des équipes, puis par la situation du joueur ; chaque niveau est ramené vers le
+ * précédent quand il a peu d'achats.
+ */
+export function expectedWin(state, k, lead, self = null, died = false) {
+  const coarse = expected(state.lead?.[k]?.[leadBucket(lead)])
+  const fb = bucketOf(lead, FINE_EDGES)
+  const team = shrinkTo(state.leadFine?.[k]?.[fb], coarse)
+  return shrinkTo(state.leadSelf?.[k]?.[fb]?.[selfKey(self, died)], team)
+}
+
+/** Ajoute l'issue d'un achat aux trois courbes (après le calcul de sa victoire attendue). */
+export function observeWin(state, k, lead, self, died, win) {
+  const add = (cell) => {
+    cell[0] += 1
+    if (win) cell[1] += 1
+  }
+  add(((state.lead[k] ??= {})[leadBucket(lead)] ??= [0, 0]))
+  const fb = bucketOf(lead, FINE_EDGES)
+  add((((state.leadFine ??= {})[k] ??= {})[fb] ??= [0, 0]))
+  add(((((state.leadSelf ??= {})[k] ??= {})[fb] ??= {})[selfKey(self, died)] ??= [0, 0]))
+}
 
 const STATE_CTX = { a: 'ahead', b: 'behind' }
 
@@ -303,13 +349,11 @@ export function addNext(state, c, rec, contexts) {
   for (let k = 0; k < items.length; k++) {
     const lead = leads[k]
     if (typeof lead !== 'number' || !Number.isFinite(lead)) continue
-    const curve = (state.lead[k] ??= {})
-    const bucket = leadBucket(lead)
-    const cell = (curve[bucket] ??= [0, 0])
-    const e = expected(cell)
+    const self = rec.itemSelf?.[k] ?? null
+    const died = !!rec.itemDied?.[k]
+    const e = expectedWin(state, k, lead, self, died)
     expect[k] = e
-    cell[0] += 1
-    if (rec.win) cell[1] += 1
+    observeWin(state, k, lead, self, died, rec.win)
     if (!NEXT_RANKS.includes(k)) continue
     const id = String(items[k])
     addCell(nx['*'], id, rec.win, e)

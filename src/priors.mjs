@@ -403,6 +403,30 @@ export function measureFit(state, profiles) {
 export function pooledItemLifts(state) {
   const acc = {}
   for (const c of Object.values(state.champs ?? {})) {
+    // À avance égale (victoire attendue plus stricte) dès que le champion a assez d'achats mesurés
+    // ainsi : victoires en plus de l'attente, comparées aux autres objets du même rang.
+    if (equalGoldTotal(c) >= MIN_EQUAL_GOLD) {
+      for (const byItem of Object.values(c.slx)) {
+        let N = 0
+        let W = 0
+        let E = 0
+        for (const [g, w, e] of Object.values(byItem)) {
+          N += g
+          W += w
+          E += e
+        }
+        if (N < 30) continue
+        const b = (W - E) / N
+        const p = W / N
+        for (const [id, [g, w, e]] of Object.entries(byItem)) {
+          const a = (acc[id] ??= [0, 0, 0])
+          a[0] += g
+          a[1] += g * ((w - e) / g - b)
+          a[2] += g * p * (1 - p) * (1 - g / N)
+        }
+      }
+      continue
+    }
     for (const st of STATES) {
       for (const byItem of Object.values(c.sl?.[st] ?? {})) {
         let N = 0
@@ -434,6 +458,14 @@ export function pooledItemLifts(state) {
   return out
 }
 
+/** Achats d'un champion mesurés à avance égale (victoire attendue plus stricte, c.slx). */
+const MIN_EQUAL_GOLD = 300
+export function equalGoldTotal(c) {
+  let n = 0
+  for (const byItem of Object.values(c?.slx ?? {})) for (const [g] of Object.values(byItem)) n += g
+  return n
+}
+
 /**
  * Écart d'un objet pour un champion, lissé vers l'effet regroupé de l'objet : [achats, écart].
  * `states` : états de la partie pris en compte (tous par défaut).
@@ -441,6 +473,24 @@ export function pooledItemLifts(state) {
 export function championItemLift(c, id, pooled, kSlot, states = STATES) {
   let n = 0
   let s = 0
+  const prior0 = pooled?.[id]?.lift ?? 0
+  // Tous états réunis : à avance égale dès que le champion a assez d'achats mesurés ainsi.
+  if (states === STATES && equalGoldTotal(c) >= MIN_EQUAL_GOLD) {
+    for (const byItem of Object.values(c.slx)) {
+      const cell = byItem[id]
+      if (!cell) continue
+      let N = 0
+      let X = 0
+      for (const [g, w, e] of Object.values(byItem)) {
+        N += g
+        X += w - e
+      }
+      if (N < 10) continue
+      n += cell[0]
+      s += cell[0] * ((cell[1] - cell[2]) / cell[0] - X / N)
+    }
+    return [n, n > 0 ? posterior(n, s / n, kSlot, prior0) : prior0]
+  }
   for (const st of states) {
     for (const byItem of Object.values(c.sl?.[st] ?? {})) {
       const cell = byItem[id]

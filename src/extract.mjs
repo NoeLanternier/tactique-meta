@@ -91,6 +91,30 @@ export function leadAt(timeline, teamOf, team, minute) {
 }
 
 /**
+ * Écart d'or du joueur face à son adversaire direct (même poste) à une minute donnée, en part de
+ * l'or de l'adversaire. Null sans adversaire ou sans chronologie.
+ */
+export function selfLeadAt(timeline, pid, oppPid, minute) {
+  const frames = timeline?.info?.frames ?? []
+  if (!frames.length || !oppPid) return null
+  const frame = frames[Math.max(0, Math.min(frames.length - 1, Math.floor(minute)))]
+  const mine = Number(frame?.participantFrames?.[pid]?.totalGold) || 0
+  const theirs = Number(frame?.participantFrames?.[oppPid]?.totalGold) || 0
+  return mine > 0 && theirs > 0 ? Math.round(((mine - theirs) / theirs) * 1000) / 1000 : null
+}
+
+/** Le joueur est-il mort dans les `window` minutes avant cet instant ? */
+export function diedBefore(timeline, pid, minute, window = 3) {
+  for (const frame of timeline?.info?.frames ?? [])
+    for (const e of frame.events ?? []) {
+      if (e.type !== 'CHAMPION_KILL' || e.victimId !== pid) continue
+      const t = (e.timestamp ?? 0) / 60000
+      if (t <= minute && t > minute - window) return true
+    }
+  return false
+}
+
+/**
  * Adversaire très en avance à une minute donnée : celui qui a le plus d'or, s'il en a au moins 30 %
  * de plus que la moyenne de son équipe (lui compris) et 1 500 pièces d'or de plus. Renvoie son
  * identifiant de participant, ou null.
@@ -563,6 +587,13 @@ export function extractPlayers(match, timeline, dd, roles = ROLES) {
         const lead = leadAt(timeline, teamOf, p.teamId, min)
         return lead === null ? null : Math.round(lead * 1000) / 1000
       }),
+      // Situation du joueur lui-même à chaque achat : son or face à son adversaire direct, et s'il
+      // vient de mourir (3 dernières minutes). Avec l'écart d'or des équipes, elle fixe la victoire
+      // attendue : un objet qu'on s'offre quand tout va bien n'en tire plus d'avantage.
+      itemSelf: legendaryMin
+        .slice(0, 6)
+        .map((min) => selfLeadAt(timeline, p.participantId, enemyJungler?.participantId, min)),
+      itemDied: legendaryMin.slice(0, 6).map((min) => diedBefore(timeline, p.participantId, min)),
       // Objets adverses présents à chaque achat (anti-soins, armure…), comme l'app les voit en partie.
       itemTags: legendaryMin
         .slice(0, 6)

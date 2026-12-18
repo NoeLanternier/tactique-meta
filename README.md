@@ -198,8 +198,20 @@ en avance), et le 2e seulement si la preuve du 2e objet (`backtest.next.ranks['1
 positive, avec un écart plus grand (≈ 2 points).
 
 - **À or égal.** Un objet acheté surtout en menant gagne souvent… parce qu'on menait. Chaque achat
-  est donc comparé à la victoire attendue selon l'écart d'or de l'équipe à ce moment (courbe par
-  rang et par tranche d'écart, publiée dans `lead`) : seules les victoires en plus comptent.
+  est donc comparé à la victoire attendue à ce moment : seules les victoires en plus comptent.
+  Depuis le 18 décembre 2026 (état v8), cette attente est plus stricte (`expectedWin`) : écart d'or
+  des équipes par tranches de 2,5 points (de -20 % à +20 %, `leadFine`), puis, dans chaque tranche,
+  **situation du joueur lui-même** (`leadSelf`) : son or face à son adversaire direct (`itemSelf`,
+  tranches de ±5, 15 et 30 %) et s'il est mort dans les 3 dernières minutes (`itemDied`) ; chaque
+  niveau est ramené vers le précédent quand il a peu d'achats (30 parties). Avec les 7 tranches
+  d'écart des équipes seules (courbe toujours publiée dans `lead`), un objet qu'on s'offre quand tout
+  va bien gardait un avantage qui venait de la situation : l'Ange gardien ressortait à +2,5 points
+  pour tous les champions, trois fois plus que tout autre objet, et entrait dans le cœur de six
+  junglers. Le passage à v8 ne garde que 10 % des mesures faites avec l'ancienne attente (objet
+  suivant, objets face aux objets adverses, défense) : les nouveaux achats prennent vite le dessus.
+  La même attente sert au **3e objet du cœur** (`c3x`, voir `selectBuild` : à avance égale dès 150
+  achats mesurés ainsi après les deux premiers objets, au taux brut avant) et aux **effets d'objets**
+  (`slx`, dans `situational` et l'effet regroupé : à avance égale dès 300 achats du champion).
 - **Après les objets possédés.** Pour chaque objet déjà acheté, l'écart d'un objet suivant par
   rapport à son écart habituel (interaction), pondéré par ce que cet objet distingue : un objet que
   presque tout le monde a déjà ne dit rien de plus. Un objet presque jamais pris après un objet

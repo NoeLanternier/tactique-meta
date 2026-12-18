@@ -30,7 +30,7 @@ import {
 } from './nextItems.mjs'
 import { choicesSummary, draftProofSummary, emptyDraftProof } from './backtest.mjs'
 
-export const STATE_VERSION = 7
+export const STATE_VERSION = 8
 /**
  * Contextes pour lesquels on mesure la performance des objets et des choix : composition adverse,
  * et composition de sa propre équipe (allyAp : alliés surtout magiques, allyAd : surtout physiques).
@@ -121,10 +121,24 @@ function toVersion7(state) {
   state.tuning = emptyTuning()
 }
 
+/**
+ * Victoire attendue plus stricte (v8, 18 décembre 2026, voir nextItems.mjs expectedWin) : les
+ * mesures faites à avance égale avec l'ancienne (objet suivant, objets face aux objets adverses,
+ * défense) ne comptent plus que pour 10 %, les nouveaux achats prennent vite le dessus.
+ */
+function toVersion8(state) {
+  const f = 0.1
+  for (const c of Object.values(state.champs ?? {})) if (c.nx) c.nx = dropCrumbs(scaleDeep(c.nx, f))
+  for (const k of ['itemNow', 'traitNow', 'itemTrait'])
+    if (state[k]) state[k] = dropCrumbs(scaleDeep(state[k], f))
+  for (const k of ['nowAll', 'nowVar', 'defense']) if (state[k]) state[k] = scaleDeep(state[k], f)
+}
+
 /** Ajoute les champs des nouvelles versions à un état plus ancien. */
 export function upgradeState(state) {
   if ((state.version ?? 0) < 6) dropOldContexts(state)
   if ((state.version ?? 0) < 7) toVersion7(state)
+  if ((state.version ?? 0) < 8) toVersion8(state)
   state.profiles ??= {}
   state.ctxStats ??= {}
   state.itemAll ??= {}
@@ -188,6 +202,26 @@ const CHAMP_MAPS = [
 function addExcess(cell, x) {
   cell[0] += 1
   cell[1] = Math.round((cell[1] + x) * 10000) / 10000
+}
+
+/** Compteur à avance égale : [achats, victoires, victoires attendues]. */
+function addExp(map, key, win, e) {
+  const cell = (map[key] ??= [0, 0, 0])
+  cell[0] += 1
+  if (win) cell[1] += 1
+  cell[2] = Math.round((cell[2] + e) * 1000) / 1000
+}
+
+/**
+ * Options d'un compteur à avance égale ramenées au format [achats, victoires] de bestOption : un
+ * objet vaut par ses victoires en plus de l'attente. Null s'il y a moins de `min` achats (avec ce
+ * préfixe) : le compteur brut sert encore.
+ */
+export function equalGoldOptions(map, prefix = '', min = 150) {
+  const entries = Object.entries(map ?? {}).filter(([k]) => k.startsWith(prefix))
+  const n = entries.reduce((t, [, [g]]) => t + g, 0)
+  if (n < min) return null
+  return Object.fromEntries(entries.map(([k, [g, w, e]]) => [k, [g, g * 0.5 + (w - e)]]))
 }
 
 function inc(map, key, win, weight = 1) {
@@ -387,6 +421,14 @@ export function addRecord(state, rec) {
   }
   // 4e au 6e objet : chaque achat comparé aux autres décisions prises au même moment.
   const expect = addNext(state, c, rec, contexts)
+  // À avance égale (victoire attendue plus stricte, voir expectedWin) : 3e objet du cœur (choix du
+  // cœur, voir selectBuild) et chaque objet à son rang (effets d'objets, voir priors.mjs).
+  const core3 = rec.core.length >= 3 ? rec.core.slice(0, 3).join('>') : null
+  if (core3 && typeof expect[2] === 'number') addExp((c.c3x ??= {}), core3, rec.win, expect[2])
+  items.forEach((id, k) => {
+    if (typeof expect[k] === 'number')
+      addExp(((c.slx ??= {})[k] ??= {}), String(id), rec.win, expect[k])
+  })
   // Défense face à une menace (adversaire très en avance, qui te tue, équipe en retard), à avance
   // égale : voir nextItems.mjs addDefense.
   addDefense(state, rec, expect, contexts)
@@ -485,6 +527,7 @@ export function addRecord(state, rec) {
     inc(f.runes, rec.runeSig, rec.win)
     if (rec.core.length >= 2) inc(f.c2, rec.core.slice(0, 2).join('>'), rec.win)
     if (rec.core.length >= 3) inc(f.c3, rec.core.slice(0, 3).join('>'), rec.win)
+    if (core3 && typeof expect[2] === 'number') addExp((f.c3x ??= {}), core3, rec.win, expect[2])
     for (const id of rec.later) inc(f.later, String(id), rec.win)
     inc(f.boots, rec.boots === null ? null : String(rec.boots), rec.win)
     inc(f.pet, rec.pet === null ? null : String(rec.pet), rec.win)
@@ -505,6 +548,7 @@ export function addRecord(state, rec) {
     if (rec.core.length >= 1) inc(f.c1, String(rec.core[0]), rec.win)
     if (rec.core.length >= 2) inc(f.c2, rec.core.slice(0, 2).join('>'), rec.win)
     if (rec.core.length >= 3) inc(f.c3, rec.core.slice(0, 3).join('>'), rec.win)
+    if (core3 && typeof expect[2] === 'number') addExp((f.c3x ??= {}), core3, rec.win, expect[2])
     for (const id of rec.later) inc(f.later, String(id), rec.win)
     inc(f.boots, rec.boots === null ? null : String(rec.boots), rec.win)
     inc(f.pet, rec.pet === null ? null : String(rec.pet), rec.win)
@@ -787,8 +831,15 @@ export function selectBuild(
     filter: (k) => k.startsWith(`${c1}>`)
   })
   const c2 = c2key ? c2key.split('>')[1] : null
+  // 3e objet : à avance égale dès qu'il y a assez d'achats mesurés ainsi (un 3e objet qu'on s'offre
+  // quand on gagne déjà, l'Ange gardien, avait sinon le meilleur taux brut).
+  const prefix3 = `${c1}>${c2}>`
   const c3key = c2
-    ? bestOption(c.c3, { k: P.c3, slope: itemSlope, filter: (k) => k.startsWith(`${c1}>${c2}>`) })
+    ? bestOption(equalGoldOptions(c.c3x, prefix3) ?? c.c3, {
+        k: P.c3,
+        slope: itemSlope,
+        filter: (k) => k.startsWith(prefix3)
+      })
     : null
   const c3 = c3key ? c3key.split('>')[2] : null
   const core = [c1, c2, c3].filter(Boolean)
