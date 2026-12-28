@@ -21,6 +21,7 @@ import {
   addProfiles,
   addRecord,
   buildMeta,
+  buildPositions,
   classifyContexts,
   emptyState,
   expectedEnemy,
@@ -369,6 +370,8 @@ async function main() {
     // Poste principal d'abord : ses profils de champions servent aux métas des autres postes.
     const ordered = [...roles.values()].sort((a, b) => (a.role === mainRole ? -1 : b.role === mainRole ? 1 : 0))
     let profiles = null
+    // Postes de chaque champion, les mêmes dans toutes les métas du niveau (voir buildPositions).
+    const positions = buildPositions(Object.fromEntries([...roles.values()].map((s) => [s.role, s.state])))
     for (const slot of ordered) {
       const { state, previous } = slot
       state.updatedAt = new Date().toISOString()
@@ -387,6 +390,7 @@ async function main() {
       meta.bracket = bracket.key
       meta.role = slot.role
       meta.contexts = CONTEXT_KIND
+      meta.positions = positions
       if (slot.role === mainRole) profiles = meta.profiles
       else if (profiles) meta.profiles = profiles
       built.push({ slot, meta })

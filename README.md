@@ -19,6 +19,13 @@ le joueur d'en face au même poste ; le familier et le début de partie ne conce
 Variable `ROLES` pour limiter les postes collectés (ex. `jungle,mid`). Les compteurs sont dans
 `state/<poste>/` (`state/gold/<poste>/` pour Or à Émeraude), la jungle restant dans `state/`.
 
+**Postes de chaque champion** (`positions`, depuis le 28 décembre 2026) : nombre de parties de
+chaque champion à chaque poste (`roles` : ordre des colonnes, `champs` : `{ "Trundle": [top, jungle,
+mid, bot, support] }`), les mêmes dans toutes les métas d'un niveau. L'app attribue avec eux les cinq
+postes de chaque équipe à la fois, dès la sélection : Trundle, qui ne joue jungle que dans 31 % de ses
+parties, est reconnu comme le jungler d'une équipe où Yorick joue top. En partie, les postes donnés
+par le jeu et le Châtiment priment.
+
 **Publication.** Les métas sont publiées à chaque exécution sur la branche `meta`, réécrite à chaque
 fois (l'app lit `https://raw.githubusercontent.com/NoeLanternier/tactique-meta/meta/meta.json` et
 ses voisins) : l'historique du dépôt ne grossit pas. Une copie est faite sur `main` une fois par

@@ -572,6 +572,28 @@ export function addRecord(state, rec) {
   }
 }
 
+/** Postes publiés dans `positions` (ordre des colonnes). */
+export const POSITION_ROLES = ['top', 'jungle', 'mid', 'bot', 'support']
+
+/**
+ * Postes de chaque champion (depuis le 28 décembre 2026) : parties jouées à chaque poste, sur les
+ * mêmes parties pour tous les postes d'un niveau (chaque partie compte les dix joueurs). L'app en
+ * déduit les postes des deux équipes dès la sélection, en attribuant les cinq postes à la fois :
+ * Trundle (31 % de ses parties en jungle) est le jungler d'une équipe où Yorick joue top.
+ * `states` : état de chaque poste collecté ({ top: état, jungle: état… }). Champions vus moins de
+ * `minGames` fois écartés ; `roles` : postes présents (colonnes de `champs`).
+ */
+export function buildPositions(states, minGames = 20) {
+  const roles = POSITION_ROLES.filter((r) => states[r])
+  const champs = {}
+  const names = new Set(roles.flatMap((r) => Object.keys(states[r].champs ?? {})))
+  for (const champ of [...names].sort()) {
+    const games = roles.map((r) => Math.round(states[r].champs?.[champ]?.g ?? 0))
+    if (games.reduce((a, b) => a + b, 0) >= minGames) champs[champ] = games
+  }
+  return { roles, champs }
+}
+
 /** Bannissements : nombre de parties, et de parties où chaque champion a été banni. */
 export function addBans(state, champs) {
   const b = (state.bans ??= { games: 0, champs: {} })

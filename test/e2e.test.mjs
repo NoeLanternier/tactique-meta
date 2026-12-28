@@ -43,6 +43,13 @@ test('collecte complète : Master+ et Or à Émeraude, puis réglage le lendemai
     assert.ok(existsSync(join(out, 'state', role, '16.21.json')))
   }
   assert.equal(master.role, 'jungle')
+  // Postes de chaque champion, les mêmes dans toutes les métas d'un niveau (depuis le 28/12/2026).
+  assert.deepEqual(master.positions.roles, ['top', 'jungle', 'mid', 'bot', 'support'])
+  assert.ok(master.positions.champs.LeeSin[1] > 0)
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(out, 'meta-top.json'), 'utf-8')).positions,
+    master.positions
+  )
 
   // Classé seulement (depuis le 3 décembre 2026) : ni ARAM, ni modes, ni augments.
   for (const f of ['meta-aram.json', 'meta-urf.json', 'meta-mayhem.json', 'meta-augments.json'])
